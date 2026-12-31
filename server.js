@@ -28,7 +28,11 @@ if (fs.existsSync(envPath)) {
 
 const app = express();
 const PORT = Number(process.env.PORT || 8080);
-const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+const HOST = process.env.HOST || (
+  process.env.K_SERVICE || process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.NODE_ENV === 'production'
+    ? '0.0.0.0'
+    : '127.0.0.1'
+);
 
 app.use(express.json({ limit: '4mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
