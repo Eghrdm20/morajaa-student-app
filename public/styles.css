@@ -895,17 +895,56 @@ label.field-label {
 
 .price-card {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1.5px solid var(--border);
   border-radius: var(--radius-md);
   padding: 22px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+
+.price-card[data-plan-card] {
+  cursor: pointer;
 }
 
 .price-card.featured {
   border: 2px solid var(--primary);
   box-shadow: var(--shadow-md);
+}
+
+.selected-plan-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  border: 1px solid #B4D7CF;
+  font-size: 0.9rem;
+}
+
+.selected-plan-price {
+  color: var(--primary);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes payPulse {
+  0% { box-shadow: 0 0 0 0 rgba(13, 110, 94, 0.35); border-color: var(--primary); }
+  70% { box-shadow: 0 0 0 8px rgba(13, 110, 94, 0); border-color: var(--primary); }
+  100% { box-shadow: var(--shadow-sm); border-color: var(--border); }
+}
+
+.payment-highlight {
+  animation: payPulse 0.9s ease-out;
+}
+
+#paymentCard {
+  scroll-margin-top: 84px;
 }
 
 .price-amount {
