@@ -877,10 +877,74 @@
     });
   });
 
-  document.querySelectorAll('[data-select-plan]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+  const PLAN_META = {
+    exam_pack: { name: 'عرض الامتحانات (3 أشهر)', price: '99 درهم', demoCode: 'BAC-2027-PACK', btnLabel: 'اختر عرض الامتحانات' },
+    monthly: { name: 'Pro شهري', price: '35 درهم', demoCode: 'MORAJA-PRO-DEMO', btnLabel: 'اختر الباقة الشهرية' }
+  };
+  let selectedPlan = 'exam_pack';
+  let appConfig = { demoCodesEnabled: true, payment: {} };
+
+  function updateWhatsappLinks() {
+    const pay = appConfig.payment || {};
+    const waDigits = normalizeWhatsappDigits(pay.whatsappPhone || pay.cashPlusPhone);
+    if (!waDigits) return;
+    const meta = PLAN_META[selectedPlan] || PLAN_META.exam_pack;
+    const msgCih = encodeURIComponent(`السلام عليكم، قمت بتحويل CIH Bank بمبلغ ${meta.price} لتفعيل "${meta.name}" في تطبيق مُراجِع. ها هي صورة الوصل:`);
+    const msgCp = encodeURIComponent(`السلام عليكم، أرسلت مبلغ ${meta.price} عبر Cash Plus لتفعيل "${meta.name}" في تطبيق مُراجِع. ها هو رمز العملية:`);
+    $('cihWhatsappLink').href = `https://wa.me/${waDigits}?text=${msgCih}`;
+    $('cihWhatsappWrap').style.display = 'block';
+    $('cashPlusWhatsappLink').href = `https://wa.me/${waDigits}?text=${msgCp}`;
+    $('cashPlusWhatsappWrap').style.display = 'block';
+  }
+
+  function selectPlan(planKey, { scroll = false, openPayTab = false } = {}) {
+    const meta = PLAN_META[planKey] ? PLAN_META[planKey] : PLAN_META.exam_pack;
+    selectedPlan = PLAN_META[planKey] ? planKey : 'exam_pack';
+
+    document.querySelectorAll('[data-plan-card]').forEach((card) => {
+      card.classList.toggle('featured', card.dataset.planCard === selectedPlan);
+    });
+    document.querySelectorAll('[data-select-plan]').forEach((btn) => {
+      const key = btn.dataset.selectPlan;
+      const isSelected = key === selectedPlan;
+      btn.classList.toggle('btn-primary', isSelected);
+      btn.classList.toggle('btn-secondary', !isSelected);
+      btn.textContent = isSelected ? 'مختارة ✓ — أكمل الدفع بالأسفل' : PLAN_META[key].btnLabel;
+    });
+
+    $('selectedPlanName').textContent = meta.name;
+    $('selectedPlanPrice').textContent = meta.price;
+    $('cihIntro').innerHTML = `حوّل مبلغ <strong>${meta.price}</strong> (${meta.name}) عبر تطبيق <strong>CIH Mobile</strong> إلى الحساب التالي:`;
+    $('cashPlusAmountText').textContent = `${meta.price} (${meta.name})`;
+
+    if (appConfig.demoCodesEnabled && openPayTab) {
+      $('redeemInput').value = meta.demoCode;
+    }
+
+    updateWhatsappLinks();
+
+    if (openPayTab) {
       document.querySelector('[data-pay="cih"]').click();
-      $('redeemInput').value = btn.dataset.selectPlan === 'exam_pack' ? 'BAC-2027-PACK' : 'MORAJA-PRO-DEMO';
+    }
+    if (scroll) {
+      const payCard = $('paymentCard');
+      payCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      payCard.classList.remove('payment-highlight');
+      void payCard.offsetWidth;
+      payCard.classList.add('payment-highlight');
+    }
+  }
+
+  document.querySelectorAll('[data-select-plan]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectPlan(btn.dataset.selectPlan, { scroll: true, openPayTab: true });
+    });
+  });
+
+  document.querySelectorAll('[data-plan-card]').forEach((card) => {
+    card.addEventListener('click', () => {
+      selectPlan(card.dataset.planCard, { scroll: true, openPayTab: true });
     });
   });
 
@@ -958,9 +1022,12 @@
       const resp = await fetch('/api/config');
       if (!resp.ok) return;
       const cfg = await resp.json();
+      appConfig = cfg;
       const pay = cfg.payment || {};
-      const waDigits = normalizeWhatsappDigits(pay.whatsappPhone || pay.cashPlusPhone);
 
+      if (cfg.demoCodesEnabled === false && $('demoCodesHint')) {
+        $('demoCodesHint').style.display = 'none';
+      }
       if (pay.cihRib) {
         const cleanRib = pay.cihRib.replace(/\s+/g, '');
         $('cihRibDisplay').textContent = formatRib(pay.cihRib);
@@ -977,14 +1044,7 @@
         $('cashPlusCopyBtn').dataset.copy = pay.cashPlusPhone.replace(/\s+/g, '');
         $('cashPlusBox').style.display = 'flex';
       }
-      if (waDigits) {
-        const msgCih = encodeURIComponent('السلام عليكم، قمت بتحويل CIH Bank لتفعيل باقة Pro في تطبيق مُراجِع. ها هي صورة الوصل:');
-        const msgCp = encodeURIComponent('السلام عليكم، أرسلت المبلغ عبر Cash Plus لتفعيل باقة Pro في تطبيق مُراجِع. ها هو رمز العملية:');
-        $('cihWhatsappLink').href = `https://wa.me/${waDigits}?text=${msgCih}`;
-        $('cihWhatsappWrap').style.display = 'block';
-        $('cashPlusWhatsappLink').href = `https://wa.me/${waDigits}?text=${msgCp}`;
-        $('cashPlusWhatsappWrap').style.display = 'block';
-      }
+      updateWhatsappLinks();
     } catch {}
   }
 
@@ -993,6 +1053,7 @@
   renderLessons();
   renderTasks();
   updateTimerUI();
+  selectPlan('exam_pack', { scroll: false, openPayTab: false });
   refreshAiStatus();
   loadAppConfig();
 })();
