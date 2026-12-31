@@ -102,6 +102,66 @@ async function supabaseRequest(restPath, { method = 'GET', body, prefer } = {}) 
   return data;
 }
 
+async function supabaseAuthRequest(authPath, { method = 'GET', body, bearer } = {}) {
+  const cfg = getSupabaseConfig();
+  if (!cfg) throw new Error('SUPABASE_NOT_CONFIGURED');
+
+  const headers = {
+    apikey: cfg.key,
+    Authorization: `Bearer ${bearer || cfg.key}`,
+    'Content-Type': 'application/json'
+  };
+  const resp = await fetch(`${cfg.url}/auth/v1/${authPath}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const text = await resp.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = text; }
+  }
+  if (!resp.ok) {
+    const msg =
+      (typeof data === 'object' && (data?.msg || data?.error_description || data?.message || data?.error))
+      || `Auth HTTP ${resp.status}`;
+    const err = new Error(msg);
+    err.status = resp.status;
+    err.details = data;
+    throw err;
+  }
+  return data;
+}
+
+async function getOptionalStudentUser(req) {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return null;
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return null;
+  try {
+    const user = await supabaseAuthRequest('user', { bearer: token });
+    return user?.id ? { id: user.id, email: user.email || '', token } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function requireStudentAuth(req, res, next) {
+  if (!getSupabaseConfig()) {
+    return res.status(503).json({
+      error: 'المزامنة السحابية غير مربوطة بعد. أضف SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY في Render.',
+      needsSupabase: true
+    });
+  }
+  const user = await getOptionalStudentUser(req);
+  if (!user) {
+    return res.status(401).json({ error: 'جلسة الحساب منتهية أو غير صالحة. يرجى تسجيل الدخول.' });
+  }
+  req.studentUser = user;
+  return next();
+}
+
 function generateUniqueCode(planKey) {
   const meta = PLAN_CATALOG[planKey] || PLAN_CATALOG.exam_pack;
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -614,11 +674,13 @@ app.post('/api/redeem-code', async (req, res) => {
     return res.status(400).json({ error: 'يرجى إدخال كود التفعيل.' });
   }
 
+  const authUser = await getOptionalStudentUser(req);
+
   // 1) Try Supabase atomic single-use redemption first if configured
   if (getSupabaseConfig()) {
     try {
       const existingRows = await supabaseRequest(
-        `activation_codes?code=eq.${encodeURIComponent(code)}&select=code,plan,label_ar,days,price_mad,status,device_id,expires_at`
+        `activation_codes?code=eq.${encodeURIComponent(code)}&select=code,plan,label_ar,days,price_mad,status,device_id,user_id,expires_at`
       );
       if (Array.isArray(existingRows) && existingRows.length > 0) {
         const row = existingRows[0];
@@ -626,9 +688,10 @@ app.post('/api/redeem-code', async (req, res) => {
           return res.status(403).json({ error: 'تم إلغاء هذا الكود. تواصل معنا عبر واتساب للمساعدة.' });
         }
         if (row.status === 'used') {
-          // Allow restoring on the SAME device if not expired
           const notExpired = row.expires_at && new Date(row.expires_at).getTime() > Date.now();
-          if (deviceId && row.device_id && row.device_id === deviceId && notExpired) {
+          const sameUser = Boolean(authUser && row.user_id && row.user_id === authUser.id);
+          const sameDevice = Boolean(deviceId && row.device_id && row.device_id === deviceId);
+          if ((sameUser || sameDevice) && notExpired) {
             return res.json({
               success: true,
               restored: true,
@@ -641,23 +704,26 @@ app.post('/api/redeem-code', async (req, res) => {
             });
           }
           return res.status(409).json({
-            error: 'هذا الكود تم استعماله مسبقاً على جهاز آخر. كل كود صالح لجهاز واحد فقط.'
+            error: 'هذا الكود تم استعماله مسبقاً على حساب أو جهاز آخر. كل كود صالح لطالب واحد فقط.'
           });
         }
 
         const nowIso = new Date().toISOString();
         const expiresAt = new Date(Date.now() + Number(row.days) * 24 * 60 * 60 * 1000).toISOString();
+        const patchBody = {
+          status: 'used',
+          used_at: nowIso,
+          expires_at: expiresAt,
+          device_id: deviceId
+        };
+        if (authUser?.id) patchBody.user_id = authUser.id;
+
         const updatedRows = await supabaseRequest(
           `activation_codes?code=eq.${encodeURIComponent(code)}&status=eq.active&select=code,plan,label_ar,days,price_mad,expires_at`,
           {
             method: 'PATCH',
             prefer: 'return=representation',
-            body: {
-              status: 'used',
-              used_at: nowIso,
-              expires_at: expiresAt,
-              device_id: deviceId
-            }
+            body: patchBody
           }
         );
 
@@ -666,6 +732,13 @@ app.post('/api/redeem-code', async (req, res) => {
         }
 
         const activated = updatedRows[0];
+        if (authUser?.id) {
+          supabaseRequest('student_data?on_conflict=user_id', {
+            method: 'POST',
+            prefer: 'resolution=merge-duplicates',
+            body: { user_id: authUser.id, email: authUser.email, pro_code: activated.code, updated_at: nowIso }
+          }).catch(() => {});
+        }
         return res.json({
           success: true,
           code: activated.code,
@@ -869,6 +942,190 @@ app.delete('/api/admin/codes/:code', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Admin delete code error:', err.message);
     return res.status(502).json({ error: `تعذر حذف الكود: ${err.message}` });
+  }
+});
+
+// ======================== STUDENT AUTH & CLOUD SYNC ========================
+
+app.post('/api/auth/signup', async (req, res) => {
+  if (!getSupabaseConfig()) {
+    return res.status(503).json({
+      error: 'المزامنة السحابية غير مفعّلة بعد. أضف مفاتيح Supabase في Render.',
+      needsSupabase: true
+    });
+  }
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ error: 'يرجى إدخال بريد إلكتروني صحيح.' });
+  }
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'كلمة المرور يجب أن تحتوي على 6 أحرف على الأقل.' });
+  }
+  try {
+    // Create confirmed student user via Admin API so login works immediately without email friction
+    await supabaseAuthRequest('admin/users', {
+      method: 'POST',
+      body: { email, password, email_confirm: true }
+    });
+    const session = await supabaseAuthRequest('token?grant_type=password', {
+      method: 'POST',
+      body: { email, password }
+    });
+    return res.status(201).json({
+      user: { id: session.user?.id, email: session.user?.email || email },
+      session: {
+        accessToken: session.access_token,
+        refreshToken: session.refresh_token,
+        expiresIn: session.expires_in
+      }
+    });
+  } catch (err) {
+    const msg = String(err.message || '');
+    if (/already|exists|registered/i.test(msg)) {
+      return res.status(409).json({ error: 'هذا البريد الإلكتروني مسجّل مسبقاً. اختر "تسجيل الدخول".' });
+    }
+    return res.status(400).json({ error: 'تعذر إنشاء الحساب. تحقق من البريد وكلمة المرور.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  if (!getSupabaseConfig()) {
+    return res.status(503).json({
+      error: 'المزامنة السحابية غير مفعّلة بعد. أضف مفاتيح Supabase في Render.',
+      needsSupabase: true
+    });
+  }
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  if (!email || !password) {
+    return res.status(400).json({ error: 'أدخل البريد الإلكتروني وكلمة المرور.' });
+  }
+  try {
+    const session = await supabaseAuthRequest('token?grant_type=password', {
+      method: 'POST',
+      body: { email, password }
+    });
+    return res.json({
+      user: { id: session.user?.id, email: session.user?.email || email },
+      session: {
+        accessToken: session.access_token,
+        refreshToken: session.refresh_token,
+        expiresIn: session.expires_in
+      }
+    });
+  } catch {
+    return res.status(401).json({ error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' });
+  }
+});
+
+app.post('/api/auth/refresh', async (req, res) => {
+  if (!getSupabaseConfig()) return res.status(503).json({ error: 'Supabase غير مربوط.' });
+  const refreshToken = String(req.body?.refreshToken || '').trim();
+  if (!refreshToken) return res.status(400).json({ error: 'Missing refresh token.' });
+  try {
+    const session = await supabaseAuthRequest('token?grant_type=refresh_token', {
+      method: 'POST',
+      body: { refresh_token: refreshToken }
+    });
+    return res.json({
+      user: { id: session.user?.id, email: session.user?.email || '' },
+      session: {
+        accessToken: session.access_token,
+        refreshToken: session.refresh_token,
+        expiresIn: session.expires_in
+      }
+    });
+  } catch {
+    return res.status(401).json({ error: 'انتهت الجلسة. يرجى تسجيل الدخول مجدداً.' });
+  }
+});
+
+app.get('/api/auth/google-url', (req, res) => {
+  const cfg = getSupabaseConfig();
+  if (!cfg) {
+    return res.status(503).json({ error: 'المزامنة السحابية غير مفعّلة بعد.' });
+  }
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+  const redirectTo = `${proto}://${host}/`;
+  const url = `${cfg.url}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`;
+  return res.json({ url, redirectTo });
+});
+
+app.get('/api/auth/me', requireStudentAuth, (req, res) => {
+  return res.json({ user: { id: req.studentUser.id, email: req.studentUser.email } });
+});
+
+app.get('/api/sync', requireStudentAuth, async (req, res) => {
+  try {
+    const userId = req.studentUser.id;
+    const rows = await supabaseRequest(
+      `student_data?user_id=eq.${encodeURIComponent(userId)}&select=*`
+    );
+    const row = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+
+    // Also look up any active non-expired Pro code bound to this student user_id
+    let pro = null;
+    const codeRows = await supabaseRequest(
+      `activation_codes?user_id=eq.${encodeURIComponent(userId)}&status=eq.used&order=expires_at.desc&limit=1&select=code,plan,label_ar,expires_at`
+    ).catch(() => []);
+    if (Array.isArray(codeRows) && codeRows.length > 0) {
+      const c = codeRows[0];
+      if (c.expires_at && new Date(c.expires_at).getTime() > Date.now()) {
+        pro = { active: true, code: c.code, plan: c.plan, labelAr: c.label_ar, expiresAt: c.expires_at };
+      }
+    }
+
+    return res.json({
+      exists: Boolean(row),
+      updatedAt: row?.updated_at || null,
+      lessons: Array.isArray(row?.lessons) ? row.lessons : null,
+      tasks: Array.isArray(row?.tasks) ? row.tasks : null,
+      masteredCards: Array.isArray(row?.mastered_cards) ? row.mastered_cards : null,
+      pomodorosToday: typeof row?.pomodoros_today === 'number' ? row.pomodoros_today : null,
+      usage: row?.usage_date ? { date: row.usage_date, count: Number(row.usage_count) || 0 } : null,
+      pro
+    });
+  } catch (err) {
+    console.error('Sync pull error:', err.message);
+    return res.status(502).json({ error: 'تعذر تحميل البيانات السحابية حالياً.' });
+  }
+});
+
+app.put('/api/sync', requireStudentAuth, async (req, res) => {
+  try {
+    const userId = req.studentUser.id;
+    const lessons = Array.isArray(req.body?.lessons) ? req.body.lessons.slice(0, 120) : [];
+    const tasks = Array.isArray(req.body?.tasks) ? req.body.tasks.slice(0, 200) : [];
+    const masteredCards = Array.isArray(req.body?.masteredCards) ? req.body.masteredCards.slice(0, 1000) : [];
+    const pomodorosToday = Math.max(0, Math.min(200, Number(req.body?.pomodorosToday) || 0));
+    const usageDate = String(req.body?.usage?.date || '').slice(0, 16) || null;
+    const usageCount = Math.max(0, Math.min(500, Number(req.body?.usage?.count) || 0));
+    const proCode = req.body?.proCode ? String(req.body.proCode).trim().toUpperCase().slice(0, 48) : null;
+    const updatedAt = new Date().toISOString();
+
+    await supabaseRequest('student_data?on_conflict=user_id', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates',
+      body: {
+        user_id: userId,
+        email: req.studentUser.email,
+        lessons,
+        tasks,
+        mastered_cards: masteredCards,
+        pomodoros_today: pomodorosToday,
+        usage_date: usageDate,
+        usage_count: usageCount,
+        pro_code: proCode,
+        updated_at: updatedAt
+      }
+    });
+
+    return res.json({ ok: true, updatedAt });
+  } catch (err) {
+    console.error('Sync push error:', err.message);
+    return res.status(502).json({ error: 'تعذر حفظ النسخة السحابية حالياً.' });
   }
 });
 
