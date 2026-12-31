@@ -58,6 +58,106 @@ for (const code of String(process.env.PRO_EXAM_CODES || '').split(',').map((s) =
   ACTIVATION_CODES.set(code, { plan: 'exam_pack', labelAr: 'عرض الامتحانات (3 أشهر)', days: 90, priceMad: 99 });
 }
 
+const PLAN_CATALOG = {
+  monthly: { plan: 'monthly', labelAr: 'باقة Pro الشهرية', days: 30, priceMad: 35, prefix: 'MRJ-M' },
+  exam_pack: { plan: 'exam_pack', labelAr: 'عرض الامتحانات (3 أشهر)', days: 90, priceMad: 99, prefix: 'MRJ-E' }
+};
+
+function getSupabaseConfig() {
+  const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!url || !key) return null;
+  return { url, key };
+}
+
+async function supabaseRequest(restPath, { method = 'GET', body, prefer } = {}) {
+  const cfg = getSupabaseConfig();
+  if (!cfg) throw new Error('SUPABASE_NOT_CONFIGURED');
+
+  const headers = {
+    apikey: cfg.key,
+    Authorization: `Bearer ${cfg.key}`,
+    'Content-Type': 'application/json'
+  };
+  if (prefer) headers.Prefer = prefer;
+
+  const resp = await fetch(`${cfg.url}/rest/v1/${restPath}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+
+  const text = await resp.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = text; }
+  }
+  if (!resp.ok) {
+    const msg = typeof data === 'object' && data?.message ? data.message : `Supabase HTTP ${resp.status}`;
+    const err = new Error(msg);
+    err.status = resp.status;
+    err.details = data;
+    throw err;
+  }
+  return data;
+}
+
+function generateUniqueCode(planKey) {
+  const meta = PLAN_CATALOG[planKey] || PLAN_CATALOG.exam_pack;
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
+  let part = '';
+  for (let i = 0; i < 8; i += 1) {
+    part += alphabet[bytes[i] % alphabet.length];
+  }
+  return `${meta.prefix}-${part.slice(0, 4)}-${part.slice(4, 8)}`;
+}
+
+// HMAC-signed admin session token (12h TTL, no DB session table needed)
+const ADMIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+function safeEqual(a, b) {
+  const ab = Buffer.from(String(a || ''));
+  const bb = Buffer.from(String(b || ''));
+  if (ab.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ab, bb);
+}
+
+function createAdminToken(secret) {
+  const payload = Buffer.from(JSON.stringify({ exp: Date.now() + ADMIN_TOKEN_TTL_MS })).toString('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminToken(token, secret) {
+  if (!token || !secret || !token.includes('.')) return false;
+  const [payload, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  if (!safeEqual(sig, expected)) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return Number(parsed?.exp) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function requireAdmin(req, res, next) {
+  const adminPassword = String(process.env.ADMIN_PASSWORD || '').trim();
+  if (!adminPassword) {
+    return res.status(503).json({
+      error: 'لوحة المدير غير مفعّلة بعد. أضف ADMIN_PASSWORD في متغيرات البيئة على Render.',
+      needsAdminPassword: true
+    });
+  }
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!verifyAdminToken(token, adminPassword)) {
+    return res.status(401).json({ error: 'جلسة المدير غير صالحة أو منتهية. يرجى تسجيل الدخول.' });
+  }
+  return next();
+}
+
 const DEFAULT_DAILY_FREE_LIMIT = 2;
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const GEMINI_FALLBACK_MODEL = 'gemini-2.0-flash';
@@ -71,6 +171,7 @@ app.get('/api/config', (_req, res) => {
   res.json({
     dailyFreeLimit: DEFAULT_DAILY_FREE_LIMIT,
     demoCodesEnabled: process.env.DISABLE_DEMO_CODES !== 'true',
+    supabaseEnabled: Boolean(getSupabaseConfig()),
     payment: {
       cihRib,
       cihHolder,
@@ -504,16 +605,90 @@ app.post('/api/summarize', async (req, res) => {
   }
 });
 
-// Redeem Moroccan local payment activation code (CIH / Cash Plus / Demo)
-app.post('/api/redeem-code', (req, res) => {
+// Redeem Moroccan local payment activation code (Supabase atomic single-use + optional env/demo codes)
+app.post('/api/redeem-code', async (req, res) => {
   const code = String(req.body?.code || '').trim().toUpperCase();
+  const deviceId = String(req.body?.deviceId || '').trim().slice(0, 120) || null;
+
   if (!code) {
     return res.status(400).json({ error: 'يرجى إدخال كود التفعيل.' });
   }
+
+  // 1) Try Supabase atomic single-use redemption first if configured
+  if (getSupabaseConfig()) {
+    try {
+      const existingRows = await supabaseRequest(
+        `activation_codes?code=eq.${encodeURIComponent(code)}&select=code,plan,label_ar,days,price_mad,status,device_id,expires_at`
+      );
+      if (Array.isArray(existingRows) && existingRows.length > 0) {
+        const row = existingRows[0];
+        if (row.status === 'revoked') {
+          return res.status(403).json({ error: 'تم إلغاء هذا الكود. تواصل معنا عبر واتساب للمساعدة.' });
+        }
+        if (row.status === 'used') {
+          // Allow restoring on the SAME device if not expired
+          const notExpired = row.expires_at && new Date(row.expires_at).getTime() > Date.now();
+          if (deviceId && row.device_id && row.device_id === deviceId && notExpired) {
+            return res.json({
+              success: true,
+              restored: true,
+              code: row.code,
+              plan: row.plan,
+              labelAr: row.label_ar,
+              days: row.days,
+              priceMad: row.price_mad,
+              expiresAt: row.expires_at
+            });
+          }
+          return res.status(409).json({
+            error: 'هذا الكود تم استعماله مسبقاً على جهاز آخر. كل كود صالح لجهاز واحد فقط.'
+          });
+        }
+
+        const nowIso = new Date().toISOString();
+        const expiresAt = new Date(Date.now() + Number(row.days) * 24 * 60 * 60 * 1000).toISOString();
+        const updatedRows = await supabaseRequest(
+          `activation_codes?code=eq.${encodeURIComponent(code)}&status=eq.active&select=code,plan,label_ar,days,price_mad,expires_at`,
+          {
+            method: 'PATCH',
+            prefer: 'return=representation',
+            body: {
+              status: 'used',
+              used_at: nowIso,
+              expires_at: expiresAt,
+              device_id: deviceId
+            }
+          }
+        );
+
+        if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+          return res.status(409).json({ error: 'تم تفعيل هذا الكود للتو. كل كود للاستعمال مرة واحدة فقط.' });
+        }
+
+        const activated = updatedRows[0];
+        return res.json({
+          success: true,
+          code: activated.code,
+          plan: activated.plan,
+          labelAr: activated.label_ar,
+          days: activated.days,
+          priceMad: activated.price_mad,
+          expiresAt: activated.expires_at
+        });
+      }
+    } catch (err) {
+      console.error('Supabase redeem error:', err.message);
+      return res.status(502).json({ error: 'تعذر التحقق من الكود عبر قاعدة البيانات حالياً. حاول بعد قليل.' });
+    }
+  }
+
+  // 2) Fallback: env/demo codes (when not stored in Supabase)
   const match = ACTIVATION_CODES.get(code);
   if (!match) {
     return res.status(404).json({
-      error: 'الكود غير صالح. تأكد من كتابته بشكل صحيح (جرب الكود التجريبي: MORAJA-PRO-DEMO أو BAC-2027-PACK).'
+      error: process.env.DISABLE_DEMO_CODES === 'true'
+        ? 'الكود غير صالح. تأكد من كتابته بشكل صحيح.'
+        : 'الكود غير صالح. تأكد من كتابته بشكل صحيح (جرب الكود التجريبي: MORAJA-PRO-DEMO أو BAC-2027-PACK).'
     });
   }
   const expiresAt = new Date(Date.now() + match.days * 24 * 60 * 60 * 1000).toISOString();
@@ -526,6 +701,180 @@ app.post('/api/redeem-code', (req, res) => {
     priceMad: match.priceMad,
     expiresAt
   });
+});
+
+// Verify Pro status against Supabase so revoked or expired codes lose access
+app.post('/api/pro-status', async (req, res) => {
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  const deviceId = String(req.body?.deviceId || '').trim().slice(0, 120);
+  if (!getSupabaseConfig() || !code) {
+    return res.json({ checked: false, active: null });
+  }
+  try {
+    const rows = await supabaseRequest(
+      `activation_codes?code=eq.${encodeURIComponent(code)}&select=code,plan,label_ar,status,device_id,expires_at`
+    );
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.json({ checked: false, active: null });
+    }
+    const row = rows[0];
+    const notExpired = row.expires_at && new Date(row.expires_at).getTime() > Date.now();
+    const deviceOk = !row.device_id || !deviceId || row.device_id === deviceId;
+    const isActive = row.status === 'used' && Boolean(notExpired) && deviceOk;
+    return res.json({
+      checked: true,
+      active: isActive,
+      status: row.status,
+      plan: row.plan,
+      labelAr: row.label_ar,
+      expiresAt: row.expires_at
+    });
+  } catch (err) {
+    console.warn('Pro status check failed:', err.message);
+    return res.json({ checked: false, active: null });
+  }
+});
+
+// ======================== ADMIN API (/admin) ========================
+
+app.get('/api/admin/config', (_req, res) => {
+  res.json({
+    adminConfigured: Boolean(String(process.env.ADMIN_PASSWORD || '').trim()),
+    supabaseConfigured: Boolean(getSupabaseConfig())
+  });
+});
+
+app.post('/api/admin/login', (req, res) => {
+  const adminPassword = String(process.env.ADMIN_PASSWORD || '').trim();
+  if (!adminPassword) {
+    return res.status(503).json({
+      error: 'أضف ADMIN_PASSWORD في إعدادات البيئة على Render لتفعيل لوحة المدير.',
+      needsAdminPassword: true
+    });
+  }
+  const password = String(req.body?.password || '');
+  if (!safeEqual(password, adminPassword)) {
+    return res.status(401).json({ error: 'كلمة المرور غير صحيحة.' });
+  }
+  const token = createAdminToken(adminPassword);
+  return res.json({ token, expiresInMs: ADMIN_TOKEN_TTL_MS });
+});
+
+app.get('/api/admin/codes', requireAdmin, async (req, res) => {
+  if (!getSupabaseConfig()) {
+    return res.status(503).json({
+      error: 'قاعدة بيانات Supabase غير مربوطة بعد. أضف SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY في Render.',
+      needsSupabase: true
+    });
+  }
+  try {
+    const statusFilter = String(req.query?.status || '').trim();
+    const query = ['select=*', 'order=created_at.desc', 'limit=250'];
+    if (['active', 'used', 'revoked'].includes(statusFilter)) {
+      query.push(`status=eq.${statusFilter}`);
+    }
+    const rows = await supabaseRequest(`activation_codes?${query.join('&')}`);
+    const list = Array.isArray(rows) ? rows : [];
+    const summary = {
+      total: list.length,
+      active: list.filter((r) => r.status === 'active').length,
+      used: list.filter((r) => r.status === 'used').length,
+      revoked: list.filter((r) => r.status === 'revoked').length,
+      revenueMad: list
+        .filter((r) => r.status === 'used')
+        .reduce((acc, r) => acc + (Number(r.price_mad) || 0), 0)
+    };
+    return res.json({ codes: list, summary });
+  } catch (err) {
+    console.error('Admin list codes error:', err.message);
+    return res.status(502).json({ error: `خطأ من Supabase: ${err.message}` });
+  }
+});
+
+app.post('/api/admin/codes', requireAdmin, async (req, res) => {
+  if (!getSupabaseConfig()) {
+    return res.status(503).json({
+      error: 'قاعدة بيانات Supabase غير مربوطة بعد. أضف SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY في Render.',
+      needsSupabase: true
+    });
+  }
+  try {
+    const planKey = req.body?.plan === 'monthly' ? 'monthly' : 'exam_pack';
+    const meta = PLAN_CATALOG[planKey];
+    const studentName = String(req.body?.studentName || '').trim().slice(0, 80) || null;
+    const studentPhone = String(req.body?.studentPhone || '').trim().slice(0, 30) || null;
+    const note = String(req.body?.note || '').trim().slice(0, 200) || null;
+    const code = generateUniqueCode(planKey);
+
+    const inserted = await supabaseRequest('activation_codes?select=*', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: {
+        code,
+        plan: meta.plan,
+        label_ar: meta.labelAr,
+        days: meta.days,
+        price_mad: meta.priceMad,
+        status: 'active',
+        student_name: studentName,
+        student_phone: studentPhone,
+        note
+      }
+    });
+    return res.status(201).json({ code: Array.isArray(inserted) ? inserted[0] : inserted });
+  } catch (err) {
+    console.error('Admin create code error:', err.message);
+    return res.status(502).json({ error: `تعذر إنشاء الكود: ${err.message}` });
+  }
+});
+
+app.patch('/api/admin/codes/:code', requireAdmin, async (req, res) => {
+  if (!getSupabaseConfig()) {
+    return res.status(503).json({ error: 'قاعدة بيانات Supabase غير مربوطة بعد.' });
+  }
+  const code = String(req.params.code || '').trim().toUpperCase();
+  const action = String(req.body?.action || '').trim();
+  let patchBody;
+  if (action === 'revoke') {
+    patchBody = { status: 'revoked' };
+  } else if (action === 'reset') {
+    patchBody = { status: 'active', used_at: null, expires_at: null, device_id: null };
+  } else {
+    return res.status(400).json({ error: 'إجراء غير صالح (استخدم revoke أو reset).' });
+  }
+
+  try {
+    const updated = await supabaseRequest(
+      `activation_codes?code=eq.${encodeURIComponent(code)}&select=*`,
+      { method: 'PATCH', prefer: 'return=representation', body: patchBody }
+    );
+    if (!Array.isArray(updated) || updated.length === 0) {
+      return res.status(404).json({ error: 'الكود غير موجود.' });
+    }
+    return res.json({ code: updated[0] });
+  } catch (err) {
+    console.error('Admin update code error:', err.message);
+    return res.status(502).json({ error: `تعذر تحديث الكود: ${err.message}` });
+  }
+});
+
+app.delete('/api/admin/codes/:code', requireAdmin, async (req, res) => {
+  if (!getSupabaseConfig()) {
+    return res.status(503).json({ error: 'قاعدة بيانات Supabase غير مربوطة بعد.' });
+  }
+  const code = String(req.params.code || '').trim().toUpperCase();
+  try {
+    await supabaseRequest(`activation_codes?code=eq.${encodeURIComponent(code)}`, { method: 'DELETE' });
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('Admin delete code error:', err.message);
+    return res.status(502).json({ error: `تعذر حذف الكود: ${err.message}` });
+  }
+});
+
+// Admin UI route
+app.get('/admin', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
 // SPA fallback
