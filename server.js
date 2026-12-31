@@ -1,0 +1,507 @@
+import express from 'express';
+import multer from 'multer';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import crypto from 'node:crypto';
+
+const require = createRequire(import.meta.url);
+const pdfParse = require('pdf-parse');
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Load local .env file if present (never overrides already-set env vars)
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+    if (key && process.env[key] === undefined) process.env[key] = val;
+  }
+}
+
+const app = express();
+const PORT = Number(process.env.PORT || 8080);
+const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+app.use(express.json({ limit: '4mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024 }
+});
+
+// Server-side activation codes (replace with Firestore / database in production)
+const ACTIVATION_CODES = new Map([
+  ['MORAJA-PRO-DEMO', { plan: 'monthly', labelAr: 'باقة Pro الشهرية (تجريبية)', days: 30, priceMad: 35 }],
+  ['BAC-2027-PACK', { plan: 'exam_pack', labelAr: 'عرض الامتحانات (3 أشهر)', days: 90, priceMad: 99 }],
+  ['CIH-DEMO-99', { plan: 'exam_pack', labelAr: 'تفعيل عبر CIH Bank (تجريبي)', days: 90, priceMad: 99 }],
+  ['CASHPLUS-35', { plan: 'monthly', labelAr: 'تفعيل عبر Cash Plus (تجريبي)', days: 30, priceMad: 35 }]
+]);
+
+const DEFAULT_DAILY_FREE_LIMIT = 2;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_FALLBACK_MODEL = 'gemini-2.0-flash';
+
+async function callGeminiGenerate({ contents, generationConfig }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+
+  const models = GEMINI_MODEL === GEMINI_FALLBACK_MODEL
+    ? [GEMINI_MODEL]
+    : [GEMINI_MODEL, GEMINI_FALLBACK_MODEL];
+
+  let lastErr = null;
+  for (const model of models) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents, generationConfig })
+    });
+    if (resp.ok) {
+      const payload = await resp.json();
+      const raw = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!raw) throw new Error(`Empty response from ${model}`);
+      return { raw, model };
+    }
+    const errText = await resp.text().catch(() => '');
+    lastErr = new Error(`Gemini ${model} HTTP ${resp.status}: ${errText.slice(0, 180)}`);
+    if (resp.status !== 404 && resp.status !== 400) break;
+  }
+  throw lastErr || new Error('Gemini request failed');
+}
+
+function parseJsonSafe(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(cleaned);
+}
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY);
+  res.json({
+    ok: true,
+    app: 'MoraJaa',
+    aiMode: hasGemini ? 'gemini' : 'smart-extractor',
+    ocrMode: hasGemini ? 'gemini-vision' : 'browser-fallback',
+    model: hasGemini ? GEMINI_MODEL : null,
+    dailyFreeLimit: DEFAULT_DAILY_FREE_LIMIT
+  });
+});
+
+// Cloud OCR for notebook photos (Arabic, French, handwriting & math/physics formulas)
+app.post('/api/ocr-image', upload.array('files', 5), async (req, res) => {
+  try {
+    const files = req.files || [];
+    if (!files.length) {
+      return res.status(400).json({ error: 'لم يتم إرفاق أي صورة.' });
+    }
+    const invalid = files.find((f) => !f.mimetype.startsWith('image/'));
+    if (invalid) {
+      return res.status(400).json({ error: 'يرجى رفع صور فقط (JPG / PNG / WebP).' });
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: 'قارئ الصور السحابي (Gemini Vision) غير مفعّل بعد — يرجى إضافة GEMINI_API_KEY أو استعمال القارئ المحلي في المتصفح.',
+        needsApiKey: true
+      });
+    }
+
+    const parts = [
+      {
+        text: `أنت قارئ ضوئي (OCR) خبير في قراءة دفاتر ومطبوعات الطلاب في المغرب (عربية مكتوبة بخط اليد، فرنسية، ومصطلحات أو معادلات رياضيات وفيزياء واقتصاد).
+استخرج كل النص المكتوب في هذه الصورة/الصور بدقة عالية، مرتباً حسب الفقرات والعناوين.
+- حافظ على الرموز والمعادلات الرياضية والفيزيائية بشكل واضح (مثل v = λ·N).
+- أضف فاصلاً "--- صفحة X ---" إذا كانت هناك أكثر من صورة.
+- لا تضف أي شرح أو تعليق من عندك؛ أرجع النص المستخرج فقط.`
+      },
+      ...files.map((f) => ({
+        inlineData: {
+          mimeType: f.mimetype,
+          data: f.buffer.toString('base64')
+        }
+      }))
+    ];
+
+    const result = await callGeminiGenerate({
+      contents: [{ parts }],
+      generationConfig: { temperature: 0.1 }
+    });
+
+    const text = (result?.raw || '').trim();
+    if (!text) {
+      return res.status(422).json({ error: 'لم يُعثر على نص واضح في الصورة. جرّب تصوير الصفحة بإضاءة أفضل.' });
+    }
+
+    return res.json({
+      pages: files.length,
+      charCount: text.length,
+      model: result.model,
+      ocrMode: 'gemini-vision',
+      text: text.slice(0, 20000)
+    });
+  } catch (err) {
+    console.error('OCR error:', err.message);
+    return res.status(500).json({ error: 'تعذر قراءة الصورة عبر Gemini Vision. تأكد من صلاحية المفتاح وحاول مجدداً.' });
+  }
+});
+
+// Extract text from uploaded PDF
+app.post('/api/extract-pdf', upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'لم يتم إرفاق أي ملف PDF.' });
+    }
+    const isPdf = req.file.mimetype === 'application/pdf' || req.file.originalname.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      return res.status(400).json({ error: 'يرجى رفع ملف بصيغة PDF فقط.' });
+    }
+    const parsed = await pdfParse(req.file.buffer);
+    const text = (parsed.text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    if (!text) {
+      // If Gemini Vision is configured, attempt scanned-PDF extraction directly via inline PDF
+      if (process.env.GEMINI_API_KEY && req.file.buffer.length <= 8 * 1024 * 1024) {
+        try {
+          const ocrResult = await callGeminiGenerate({
+            contents: [{
+              parts: [
+                { text: 'استخرج كامل النص والمعادلات من ملف PDF الممسوح ضوئياً هذا بدقة، دون أي تعليق إضافي.' },
+                { inlineData: { mimeType: 'application/pdf', data: req.file.buffer.toString('base64') } }
+              ]
+            }],
+            generationConfig: { temperature: 0.1 }
+          });
+          const scannedText = (ocrResult?.raw || '').trim();
+          if (scannedText) {
+            return res.json({
+              filename: req.file.originalname,
+              pages: parsed.numpages || 1,
+              charCount: scannedText.length,
+              ocrMode: 'gemini-vision-pdf',
+              model: ocrResult.model,
+              text: scannedText.slice(0, 20000)
+            });
+          }
+        } catch (pdfOcrErr) {
+          console.warn('Scanned PDF OCR fallback failed:', pdfOcrErr.message);
+        }
+      }
+      return res.status(422).json({
+        error: 'هذا الملف عبارة عن صور ممسوحة ضوئياً لا تحتوي على نص مباشر. أضف GEMINI_API_KEY لقراءته سحابياً أو ارفع صورة واضحة.'
+      });
+    }
+    return res.json({
+      filename: req.file.originalname,
+      pages: parsed.numpages || 1,
+      charCount: text.length,
+      text: text.slice(0, 20000)
+    });
+  } catch (err) {
+    console.error('PDF extract error:', err.message);
+    return res.status(500).json({ error: 'تعذر قراءة ملف PDF. تأكد من أنه غير محمي بكلمة مرور.' });
+  }
+});
+
+// Gemini LLM summarization helper (supports Arabic Fusha, French & Moroccan Darija)
+async function summarizeWithGemini({ title, subject, text }) {
+  if (!process.env.GEMINI_API_KEY) return null;
+
+  const prompt = `أنت أستاذ ومساعد تعليمي مغربي خبير في تحضير طلاب البكالوريا (الوطني/الجهوي) وامتحانات الجامعة المغربية.
+عنوان الدرس: ${title}
+المادة: ${subject}
+النص الأصلي:
+"""
+${text.slice(0, 14000)}
+"""
+
+أرجع JSON فقط (بدون markdown fences أو أي نص إضافي) بهذه البنية بالضبط:
+{
+  "summaries": {
+    "ar": { "headline": "...", "keyPoints": ["5 إلى 6 نقاط مركزة"], "concepts": [{"term":"...","def":"..."}], "examTip": "..." },
+    "fr": { "headline": "...", "keyPoints": ["5 à 6 points clés"], "concepts": [{"term":"...","def":"..."}], "examTip": "..." },
+    "darija": { "headline": "...", "keyPoints": ["5 إلى 6 نقاط مشروحة بالدارجة المغربية المبسطة والطبيعية"], "concepts": [{"term":"...","def":"شرح مفهوم بالدارجة المغربية"}], "examTip": "..." }
+  },
+  "flashcards": [
+    { "front": "...", "backAr": "...", "backFr": "...", "backDarija": "..." }
+  ],
+  "qcm": [
+    {
+      "question": "...",
+      "options": ["...", "...", "...", "..."],
+      "correctIndex": 0,
+      "explanationAr": "شرح واضح لماذا الجواب الصحيح هو الصحيح ولماذا الخيارات الأخرى خاطئة",
+      "explanationFr": "Explication claire du bon choix et de l'erreur fréquente",
+      "explanationDarija": "شرح بالدارجة المغربية علاش هاد الجواب هو الصحيح وفين كيغلطو التلاميذ"
+    }
+  ]
+}
+المعايير:
+- ولّد 4 إلى 6 بطاقات مراجعة (flashcards) تغطي أهم التعاريف والعلاقات أو الفلاسفة/القوانين.
+- ولّد 4 إلى 5 أسئلة QCM متدرجة الصعوبة بأربعة خيارات منطقية ومشتتات قريبة من فخاخ الامتحانات.
+- يجب أن يكون "correctIndex" عدداً صحيحاً من 0 إلى 3 يطابق الخيار الصحيح تماماً.
+- حافظ على الدارجة المغربية السلسة والمهذبة والمفهومة لكل طالب مغربي (دون تكلف).`;
+
+  const result = await callGeminiGenerate({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0.25, responseMimeType: 'application/json' }
+  });
+  if (!result) return null;
+  const parsed = parseJsonSafe(result.raw);
+  return { data: parsed, model: result.model };
+}
+
+// Smart deterministic NLP/extractor when running without an external API key
+function buildSmartLesson({ title, subject, text }) {
+  const cleanText = text.replace(/\r/g, '').replace(/[ \t]+/g, ' ').trim();
+  const rawLines = cleanText
+    .split(/[\n]+/)
+    .map((l) => l.replace(/^[-•*\d.)]+\s*/, '').trim())
+    .filter((l) => l.length >= 16);
+
+  const sentences = (rawLines.length >= 4
+    ? rawLines
+    : cleanText.split(/(?<=[.؟!؛])\s+/).map((s) => s.trim()).filter((s) => s.length >= 18)
+  ).slice(0, 14);
+
+  const keyPointsRaw = sentences.slice(0, 6);
+  while (keyPointsRaw.length < 3) {
+    keyPointsRaw.push(
+      `يركز درس "${title}" في مادة ${subject} على الفهم الدقيق للمفاهيم الأساسية وربطها بالمنهجية المطلوبة في الامتحان.`
+    );
+  }
+
+  // Extract candidate term: definition pairs
+  const concepts = [];
+  for (const line of sentences) {
+    const match = line.match(/^([^:：\-–]{2,38})\s*[:：\-–]\s*(.{12,180})$/);
+    if (match && concepts.length < 5) {
+      concepts.push({ term: match[1].trim(), def: match[2].trim() });
+    }
+  }
+  if (concepts.length < 3) {
+    const words = Array.from(
+      new Set(
+        cleanText
+          .split(/[\s،,.;:!?()[\]{}"'«»]+/)
+          .filter((w) => w.length >= 5 && !/^(الذي|التي|الذين|حيث|ذلك|هذا|هذه|على|إلى|عن|في|من|مع|أن|إن|كان|تكون|يمكن|يجب|بين|بعد|قبل|كل|cette|dans|pour|avec|plus|sont|nous|vous|leur|elles|comme|mais|donc|entre)$/.test(w.toLowerCase()))
+      )
+    );
+    const chosen = words.slice(0, 4);
+    chosen.forEach((term, idx) => {
+      const ctx = sentences.find((s) => s.includes(term)) || keyPointsRaw[idx % keyPointsRaw.length];
+      if (!concepts.some((c) => c.term === term)) {
+        concepts.push({
+          term,
+          def: ctx.length > 130 ? `${ctx.slice(0, 127)}...` : ctx
+        });
+      }
+    });
+  }
+
+  const isFrench = (cleanText.match(/[a-zA-ZÀ-ÿ]/g) || []).length > (cleanText.match(/[\u0600-\u06FF]/g) || []).length;
+
+  const arPoints = keyPointsRaw.map((p, i) => `الفكرة ${i + 1}: ${p}`);
+  const frPoints = keyPointsRaw.map((p, i) =>
+    isFrench
+      ? `Point clé ${i + 1} : ${p}`
+      : `Point ${i + 1} (${subject}) : retenu à partir de "${p.slice(0, 110)}${p.length > 110 ? '…' : ''}"`
+  );
+  const darijaIntros = [
+    'بكل بساطة، هاد الدرس كيهضر على:',
+    'لي خصك تعقل عليه للامتحان هو:',
+    'فكرة وحدة أخرى مهمة بزاف:',
+    'باش تفهمها مزيان وتجاوب بسرعة:',
+    'زيادة على هادشي، رد البال لهادي:',
+    'الخلاصة اللي غتنفعك فـ القولة/التمرين:'
+  ];
+  const darijaPoints = keyPointsRaw.map((p, i) => `${darijaIntros[i % darijaIntros.length]} ${p}`);
+
+  const flashcards = concepts.slice(0, 5).map((c) => ({
+    front: `ما المقصود بـ "${c.term}" في درس ${title}؟`,
+    backAr: c.def,
+    backFr: isFrench ? `${c.term} : ${c.def}` : `Notion clé « ${c.term} » — ${c.def}`,
+    backDarija: `بالمختصر المفيد، "${c.term}" كيعني: ${c.def}`
+  }));
+
+  if (flashcards.length < 3) {
+    flashcards.push({
+      front: `ما هي الفكرة المركزية في درس ${title}؟`,
+      backAr: keyPointsRaw[0],
+      backFr: frPoints[0],
+      backDarija: `باختصار، ${keyPointsRaw[0]}`
+    });
+  }
+
+  const qcm = [];
+  const poolDefs = concepts.map((c) => c.def);
+  const fallbackDistractors = [
+    'مفهوم ثانوي لا علاقة له بمحور الدرس الأساسي.',
+    'قاعدة تُستعمل فقط في مادة مغايرة خارج برنامج الامتحان.',
+    'نتيجة خاطئة تخلط بين السبب والنتيجة في التحليل.',
+    'تفسير عام غير دقيق لا يعتمد على معطيات الدرس.'
+  ];
+
+  concepts.slice(0, 4).forEach((c, idx) => {
+    const others = poolDefs.filter((_, j) => j !== idx);
+    while (others.length < 3) {
+      others.push(fallbackDistractors[others.length % fallbackDistractors.length]);
+    }
+    const shortDef = (s) => (s.length > 95 ? `${s.slice(0, 92)}…` : s);
+    const correctOption = shortDef(c.def);
+    const rawOptions = [
+      { text: correctOption, isCorrect: true },
+      { text: shortDef(others[0]), isCorrect: false },
+      { text: shortDef(others[1]), isCorrect: false },
+      { text: shortDef(others[2]), isCorrect: false }
+    ];
+    // Deterministic shuffle per index
+    const shift = idx % 4;
+    const rotated = rawOptions.map((_, i) => rawOptions[(i + shift) % 4]);
+    const correctIndex = rotated.findIndex((o) => o.isCorrect);
+
+    qcm.push({
+      question: `حسب درس "${title}"، أي تعريف أو فكرة تناسب "${c.term}"؟`,
+      options: rotated.map((o) => o.text),
+      correctIndex,
+      explanationAr: `الجواب الصحيح هو "${correctOption}" لأن هذا هو التعريف المرتبط مباشرة بـ "${c.term}" في الدرس. الخيارات الأخرى تخص مفاهيم مختلفة أو تفسيرات غير مطابقة.`,
+      explanationFr: `La bonne réponse correspond directement à la notion « ${c.term} » telle qu'elle est présentée dans le cours. Les autres propositions appartiennent à d'autres notions.`,
+      explanationDarija: `الجواب الصحيح هو هاداك اللي كيشرح "${c.term}" نيشان. إلا ختاريتي جواب آخر، راك خلطتي بينو وبين مفهوم تاني فـ الدرس.`
+    });
+  });
+
+  if (qcm.length === 0) {
+    qcm.push({
+      question: `ما هي أهم نقطة يمكن استخلاصها من درس "${title}"؟`,
+      options: [
+        keyPointsRaw[0].slice(0, 92),
+        'تجاهل التعاريف الأساسية والاعتماد على الحفظ بدون فهم.',
+        'الخلط بين محاور الدرس وعدم تنظيم الأفكار.',
+        'الاكتفاء بعنوان الدرس دون مراجعة الأمثلة.'
+      ],
+      correctIndex: 0,
+      explanationAr: `النقطة الأولى تلخص جوهر الدرس مباشرة: ${keyPointsRaw[0]}`,
+      explanationFr: `Le premier choix résume l'idée essentielle du cours.`,
+      explanationDarija: `هاد الاختيار هو اللي فيه خلاصة الدرس بالضبط، أما الباقي غير أخطاء شائعة فـ المراجعة.`
+    });
+  }
+
+  return {
+    id: `lesson-${crypto.randomUUID().slice(0, 8)}`,
+    title,
+    subject,
+    createdAt: new Date().toISOString(),
+    sourceMode: 'smart-extractor',
+    wordCount: cleanText.split(/\s+/).length,
+    summaries: {
+      ar: {
+        headline: `ملخص مركز لدرس ${title} (${subject})`,
+        keyPoints: arPoints,
+        concepts,
+        examTip: `في امتحان ${subject}، احرص على توظيف المفاهيم الأساسية (${concepts.slice(0, 2).map((c) => c.term).join('، ') || title}) مع مثال تطبيقي واضح لضمان نقط المنهجية.`
+      },
+      fr: {
+        headline: `Fiche de révision — ${title} (${subject})`,
+        keyPoints: frPoints,
+        concepts: concepts.map((c) => ({ term: c.term, def: c.def })),
+        examTip: `Pour l'examen (${subject}), structurez votre réponse autour des notions clés et illustrez chaque idée par un exemple précis.`
+      },
+      darija: {
+        headline: `هاك الخلاصة بالدارجة: ${title}`,
+        keyPoints: darijaPoints,
+        concepts: concepts.map((c) => ({ term: c.term, def: `معناها ببساطة: ${c.def}` })),
+        examTip: `نصيحة للوطني/الامتحان: بدا بالتعريف ديال (${concepts.slice(0, 2).map((c) => c.term).join(' و ') || title})، ومن بعد عطـي مثال واحد باش تضمن النقطة ديالك كاملة.`
+      }
+    },
+    flashcards,
+    qcm
+  };
+}
+
+// Summarize lesson endpoint
+app.post('/api/summarize', async (req, res) => {
+  try {
+    const title = String(req.body?.title || '').trim() || 'درس جديد';
+    const subject = String(req.body?.subject || '').trim() || 'مادة عامة';
+    const text = String(req.body?.text || '').trim();
+
+    if (text.length < 20) {
+      return res.status(400).json({ error: 'النص قصير جداً. أدخل على الأقل فقرة قصيرة أو ارفع ملف الدرس.' });
+    }
+
+    let lesson;
+    if (process.env.GEMINI_API_KEY) {
+      try {
+        const aiResult = await summarizeWithGemini({ title, subject, text });
+        if (aiResult?.data?.summaries?.ar) {
+          lesson = {
+            id: `lesson-${crypto.randomUUID().slice(0, 8)}`,
+            title,
+            subject,
+            createdAt: new Date().toISOString(),
+            sourceMode: 'gemini',
+            aiModel: aiResult.model,
+            wordCount: text.split(/\s+/).length,
+            ...aiResult.data
+          };
+        }
+      } catch (aiErr) {
+        console.warn('Gemini fallback triggered:', aiErr.message);
+      }
+    }
+
+    if (!lesson) {
+      lesson = buildSmartLesson({ title, subject, text });
+    }
+
+    return res.json({ lesson });
+  } catch (err) {
+    console.error('Summarize error:', err.message);
+    return res.status(500).json({ error: 'حدث خطأ أثناء تلخيص الدرس. حاول مرة أخرى.' });
+  }
+});
+
+// Redeem Moroccan local payment activation code (CIH / Cash Plus / Demo)
+app.post('/api/redeem-code', (req, res) => {
+  const code = String(req.body?.code || '').trim().toUpperCase();
+  if (!code) {
+    return res.status(400).json({ error: 'يرجى إدخال كود التفعيل.' });
+  }
+  const match = ACTIVATION_CODES.get(code);
+  if (!match) {
+    return res.status(404).json({
+      error: 'الكود غير صالح. تأكد من كتابته بشكل صحيح (جرب الكود التجريبي: MORAJA-PRO-DEMO أو BAC-2027-PACK).'
+    });
+  }
+  const expiresAt = new Date(Date.now() + match.days * 24 * 60 * 60 * 1000).toISOString();
+  return res.json({
+    success: true,
+    code,
+    plan: match.plan,
+    labelAr: match.labelAr,
+    days: match.days,
+    priceMad: match.priceMad,
+    expiresAt
+  });
+});
+
+// SPA fallback
+app.get('*', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+app.listen(PORT, HOST, () => {
+  console.log(`MoraJaa server listening on http://localhost:${PORT}`);
+});
