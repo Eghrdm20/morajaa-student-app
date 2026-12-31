@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مُراجِع (MoraJaa) — مساعدك الذكي للامتحانات</title>
+  <meta name="description" content="لخّص دروسك بالصورة أو PDF بالعربية أو الفرنسية أو الدارجة المغربية، وراجع بالبطاقات واختبارات QCM ومؤقت Pomodoro." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="zellige-bar"></div>
+
+  <!-- Mobile Top Header -->
+  <header class="mobile-topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+      </div>
+      <div class="brand-text">
+        <h1 style="font-size:1.05rem;">مُراجِع</h1>
+      </div>
+    </div>
+    <button id="mobilePlanBtn" class="btn btn-sm btn-secondary">الخطة المجانية</button>
+  </header>
+
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="m9 9 2 2 4-4"/></svg>
+        </div>
+        <div class="brand-text">
+          <h1>مُراجِع</h1>
+          <span>رفيق الامتحانات المغربي</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="التنقل الرئيسي">
+        <button class="nav-btn active" data-view="home">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          <span>تلخيص درس جديد</span>
+        </button>
+        <button class="nav-btn" data-view="lessons">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+          <span>دروسي وبطاقاتي</span>
+        </button>
+        <button class="nav-btn" data-view="planner">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>المؤقت وجدول المراجعة</span>
+        </button>
+        <button class="nav-btn" data-view="pricing">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15 8.5 22 9.3 17 14 18.2 21 12 17.5 5.8 21 7 14 2 9.3 9 8.5 12 2"/></svg>
+          <span>الترقية إلى Pro</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="quotaCard" class="quota-card">
+          <div class="quota-header">
+            <span>الرصيد اليومي</span>
+            <span id="planBadge" class="plan-badge">مجاني</span>
+          </div>
+          <div class="quota-bar"><div id="quotaFill" class="quota-fill" style="width: 50%"></div></div>
+          <p id="quotaMeta" class="quota-meta">متبقي 2 من 2 ملخصات اليوم</p>
+          <button id="sidebarUpgradeBtn" class="btn btn-amber btn-sm btn-block">ترقية إلى Pro (35 DH)</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-area">
+
+      <!-- VIEW: HOME / NEW LESSON -->
+      <section id="view-home" class="view active">
+        <div class="page-header">
+          <div>
+            <h2>حوّل دفترك أو ملف PDF إلى ملخص واختبار جاهز</h2>
+            <p>استخرج النقاط الأساسية تلقائياً بالعربية، الفرنسية، أو بالدارجة المغربية مع بطاقات و QCM.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-goto="lessons">تصفح الدروس الجاهزة</button>
+        </div>
+
+        <div class="stats-strip">
+          <div class="stat-tile">
+            <div class="stat-label">الدروس المحفوظة</div>
+            <div id="statLessons" class="stat-value">3</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">البطاقات المتقنة</div>
+            <div id="statMastered" class="stat-value">0</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">جلسات Pomodoro</div>
+            <div id="statPomodoros" class="stat-value">0</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:14px;">
+            <strong style="font-size:0.95rem;">استخراج الدرس</strong>
+            <span id="aiStatusPill" class="plan-badge">جارٍ التحقق من محرك التلخيص...</span>
+          </div>
+
+          <div class="upload-grid">
+            <label class="drop-box" for="photoInput">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+              <strong>تصوير الدفتر أو رفع صور (حتى 5 صفحات)</strong>
+              <span>قراءة خط اليد والمعادلات بالعربية والفرنسية</span>
+              <input id="photoInput" type="file" accept="image/*" multiple capture="environment" class="sr-only" />
+            </label>
+
+            <label class="drop-box" for="pdfInput">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6M9 15l3 3 3-3"/></svg>
+              <strong>رفع ملف PDF</strong>
+              <span>استخراج النص من ملفات الدروس أو المطبوعات</span>
+              <input id="pdfInput" type="file" accept="application/pdf" class="sr-only" />
+            </label>
+          </div>
+
+          <div id="photoPreviewStrip" class="photo-strip" style="display:none;"></div>
+
+          <form id="summarizeForm">
+            <div class="form-row">
+              <div>
+                <label class="field-label" for="lessonTitle">عنوان الدرس</label>
+                <input id="lessonTitle" class="input" type="text" placeholder="مثال: الشخص والهوية / Ondes mécaniques" required />
+              </div>
+              <div>
+                <label class="field-label" for="lessonSubject">المادة</label>
+                <select id="lessonSubject" class="select">
+                  <option value="الفلسفة">الفلسفة (Philosophie)</option>
+                  <option value="الفيزياء والكيمياء">الفيزياء والكيمياء (PC)</option>
+                  <option value="الاقتصاد والتسيير">الاقتصاد والتسيير (Économie)</option>
+                  <option value="علوم الحياة والأرض">علوم الحياة والأرض (SVT)</option>
+                  <option value="الرياضيات">الرياضيات (Mathématiques)</option>
+                  <option value="التاريخ والجغرافيا">التاريخ والجغرافيا (HG)</option>
+                  <option value="القانون">القانون (Droit)</option>
+                </select>
+              </div>
+            </div>
+
+            <label class="field-label" for="lessonText">نص الدرس (أو نتيجة المسح الضوئي / PDF)</label>
+            <textarea id="lessonText" class="textarea" placeholder="الصق فقرات الدرس هنا، أو ارفع ملف PDF أو صورة الدفتر بالأعلى ليتم استخراج النص تلقائياً..."></textarea>
+
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:14px;">
+              <div style="font-size:0.84rem; color:var(--ink-muted);">
+                لغة العرض الافتراضية:
+                <select id="defaultLangSelect" class="select" style="width:auto; display:inline-block; padding:6px 10px; margin-right:6px;">
+                  <option value="ar">العربية الفصحى</option>
+                  <option value="darija">الدارجة المغربية</option>
+                  <option value="fr">Français</option>
+                </select>
+              </div>
+              <button id="generateBtn" type="submit" class="btn btn-primary">
+                <span>تلخيص وتوليد البطاقات و QCM</span>
+              </button>
+            </div>
+          </form>
+
+          <div id="uploadStatus" class="status-banner" role="alert"></div>
+        </div>
+
+        <!-- Subtle AdMob-style Banner for Free users -->
+        <div id="adBannerHome" class="ad-banner">
+          <div class="ad-copy">
+            <span class="ad-tag">إعلان</span>
+            أحصل على ملخصات غير محدودة وتحميل PDF بدون إعلانات طوال فترة الامتحانات بـ 99 درهم فقط.
+          </div>
+          <button class="btn btn-sm btn-secondary" data-goto="pricing">إزالة الإعلانات</button>
+        </div>
+
+        <!-- Quick Samples -->
+        <div class="section-gap">
+          <h3 style="margin:0 0 12px; font-size:1.08rem;">ابدأ فوراً بدرس نموذجي مغربي</h3>
+          <div id="homeLessonsGrid" class="lesson-grid"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: LESSONS LIBRARY -->
+      <section id="view-lessons" class="view">
+        <div class="page-header">
+          <div>
+            <h2>دروسي وبطاقاتي</h2>
+            <p>كل درس يحتوي على 3 لغات للملخص، بطاقات مراجعة ذكية، واختبار QCM مع شرح الأخطاء.</p>
+          </div>
+          <button class="btn btn-primary btn-sm" data-goto="home">+ درس جديد</button>
+        </div>
+        <div id="lessonsGrid" class="lesson-grid"></div>
+      </section>
+
+      <!-- VIEW: STUDY LESSON DETAIL -->
+      <section id="view-study" class="view">
+        <div class="study-toolbar">
+          <button class="btn btn-ghost btn-sm" data-goto="lessons">→ العودة للدروس</button>
+          <div class="segmented" role="tablist" aria-label="لغة الملخص">
+            <button type="button" data-lang="ar" class="active">العربية</button>
+            <button type="button" data-lang="darija">الدارجة</button>
+            <button type="button" data-lang="fr">Français</button>
+          </div>
+          <button id="exportPdfBtn" class="btn btn-secondary btn-sm">تحميل PDF</button>
+        </div>
+
+        <div class="card">
+          <span id="studySubject" class="subject-chip">الفلسفة</span>
+          <h2 id="studyTitle" style="margin:10px 0 6px;">عنوان الدرس</h2>
+          <p id="studyHeadline" style="margin:0 0 16px; color:var(--ink-muted); font-size:0.95rem;"></p>
+
+          <div class="mode-tabs">
+            <button class="mode-tab active" data-tab="summary">الملخص والنقاط</button>
+            <button class="mode-tab" data-tab="flashcards">بطاقات المراجعة</button>
+            <button class="mode-tab" data-tab="qcm">اختبار QCM</button>
+          </div>
+
+          <div id="tab-summary">
+            <ul id="summaryPoints" class="key-points-list"></ul>
+            <h3 style="margin:20px 0 4px; font-size:1rem;">المفاهيم الأساسية</h3>
+            <div id="summaryConcepts" class="concepts-grid"></div>
+            <div id="summaryTip" class="exam-tip"></div>
+          </div>
+
+          <div id="tab-flashcards" style="display:none;">
+            <p style="text-align:center; font-size:0.84rem; color:var(--ink-muted); margin:0 0 8px;">انقر على البطاقة لقلبها ورؤية الجواب</p>
+            <div class="flashcard-stage">
+              <div id="flashcardEl" class="flashcard">
+                <div class="flashcard-face front">
+                  <div class="flashcard-kicker" id="fcCounter">بطاقة 1 / 4</div>
+                  <div class="flashcard-text" id="fcFront"></div>
+                </div>
+                <div class="flashcard-face back">
+                  <div class="flashcard-kicker">الجواب والشرح</div>
+                  <div class="flashcard-text" id="fcBack" style="font-size:1rem;"></div>
+                </div>
+              </div>
+            </div>
+            <div class="flashcard-controls">
+              <button id="fcPrevBtn" class="btn btn-secondary btn-sm">السابقة</button>
+              <button id="fcReviewBtn" class="btn btn-secondary btn-sm">أحتاج مراجعة</button>
+              <button id="fcMasterBtn" class="btn btn-primary btn-sm">أتقنتها ✓</button>
+              <button id="fcNextBtn" class="btn btn-secondary btn-sm">التالية</button>
+            </div>
+          </div>
+
+          <div id="tab-qcm" style="display:none;">
+            <div id="qcmContainer" class="qcm-card"></div>
+          </div>
+        </div>
+
+        <div id="adBannerStudy" class="ad-banner">
+          <div class="ad-copy">
+            <span class="ad-tag">إعلان</span>
+            تريد تصدير جميع ملخصاتك إلى PDF للطباعة والمراجعة بدون إنترنت؟
+          </div>
+          <button class="btn btn-sm btn-secondary" data-goto="pricing">افتح Pro</button>
+        </div>
+      </section>
+
+      <!-- VIEW: POMODORO & SCHEDULE -->
+      <section id="view-planner" class="view">
+        <div class="page-header">
+          <div>
+            <h2>مؤقت Pomodoro وجدول المراجعة</h2>
+            <p>نظّم وقتك بفعالية قبل البكالوريا أو امتحانات الجامعة.</p>
+          </div>
+        </div>
+
+        <div class="planner-grid">
+          <div class="card timer-wrap">
+            <div class="segmented" style="margin-bottom:10px;">
+              <button type="button" class="active" data-pomo="25-5">25/5</button>
+              <button type="button" data-pomo="50-10">50/10</button>
+              <button type="button" data-pomo="15-3">15/3</button>
+            </div>
+
+            <div class="timer-ring">
+              <svg width="210" height="210" viewBox="0 0 210 210">
+                <circle cx="105" cy="105" r="92" fill="none" stroke="var(--border)" stroke-width="10" />
+                <circle id="timerCircle" cx="105" cy="105" r="92" fill="none" stroke="var(--primary)" stroke-width="10" stroke-linecap="round" stroke-dasharray="578" stroke-dashoffset="0" />
+              </svg>
+              <div class="timer-readout">
+                <div id="timerDigits" class="timer-digits">25:00</div>
+                <div id="timerPhase" class="timer-phase">وقت التركيز</div>
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:center; gap:10px; margin-top:10px;">
+              <button id="timerToggleBtn" class="btn btn-primary">ابدأ الجلسة</button>
+              <button id="timerResetBtn" class="btn btn-secondary">إعادة</button>
+            </div>
+            <p style="font-size:0.8rem; color:var(--ink-muted); margin:12px 0 0;">
+              الجلسات المكتملة اليوم: <strong id="pomoDoneCount">0</strong>
+            </p>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:0 0 12px; font-size:1.08rem;">جدول مهام المراجعة</h3>
+            <form id="taskForm" style="display:grid; grid-template-columns:1.5fr 1fr auto; gap:8px; margin-bottom:14px;">
+              <input id="taskTitle" class="input" type="text" placeholder="مثال: مراجعة محور الشخص والغير..." required />
+              <input id="taskDate" class="input" type="date" />
+              <button type="submit" class="btn btn-primary btn-sm">إضافة</button>
+            </form>
+            <div id="taskList"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: PRICING & LOCAL PAYMENTS -->
+      <section id="view-pricing" class="view">
+        <div class="page-header">
+          <div>
+            <h2>باقات مُراجِع والدفع المحلي في المغرب</h2>
+            <p>مصممة بسعر في متناول الطالب المغربي، مع تفعيل سهل عبر CIH Bank و Cash Plus أو Google Play.</p>
+          </div>
+        </div>
+
+        <div class="pricing-grid">
+          <div class="price-card">
+            <strong>الباقة المجانية</strong>
+            <div class="price-amount">0 <small>درهم</small></div>
+            <ul class="feature-list">
+              <li>✓ تلخيص درسين (2) في اليوم</li>
+              <li>✓ بطاقات المراجعة و QCM</li>
+              <li>✓ مؤقت Pomodoro وجدول المراجعة</li>
+              <li>• إعلانات بسيطة (AdMob)</li>
+            </ul>
+            <button class="btn btn-secondary btn-block" disabled>الباقة الحالية</button>
+          </div>
+
+          <div class="price-card featured">
+            <span class="subject-chip" style="background:var(--amber-soft); color:var(--amber);">الأوفر للبكالوريا والجامعة</span>
+            <strong>عرض الامتحانات (3 أشهر)</strong>
+            <div class="price-amount">99 <small>درهم / 3 أشهر</small></div>
+            <ul class="feature-list">
+              <li>✓ ملخصات غير محدودة يومياً</li>
+              <li>✓ بدون إعلانات نهائياً</li>
+              <li>✓ تحميل الملخصات بصيغة PDF</li>
+              <li>✓ توليد QCM معمق وشرح بالدارجة</li>
+            </ul>
+            <button class="btn btn-primary btn-block" data-select-plan="exam_pack">اختر عرض الامتحانات</button>
+          </div>
+
+          <div class="price-card">
+            <strong>Pro شهري</strong>
+            <div class="price-amount">35 <small>درهم / شهر</small></div>
+            <ul class="feature-list">
+              <li>✓ ملخصات غير محدودة</li>
+              <li>✓ بدون إعلانات</li>
+              <li>✓ تصدير PDF للطباعة</li>
+              <li>✓ إلغاء في أي وقت</li>
+            </ul>
+            <button class="btn btn-secondary btn-block" data-select-plan="monthly">اختر الباقة الشهرية</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="segmented" style="margin-bottom:16px;" role="tablist">
+            <button type="button" class="active" data-pay="redeem">تفعيل الكود</button>
+            <button type="button" data-pay="cih">CIH Bank</button>
+            <button type="button" data-pay="cashplus">Cash Plus</button>
+            <button type="button" data-pay="play">Google Play</button>
+          </div>
+
+          <div id="pay-redeem">
+            <p style="margin:0 0 10px; font-size:0.9rem; color:var(--ink-secondary);">
+              بعد الدفع عبر CIH أو Cash Plus، أدخل كود التفعيل الذي يصلك لتشغيل Pro فوراً.
+            </p>
+            <form id="redeemForm" style="display:flex; flex-wrap:wrap; gap:10px;">
+              <input id="redeemInput" class="input" style="max-width:300px; direction:ltr; font-family:var(--font-mono);" placeholder="MORAJA-PRO-DEMO" required />
+              <button type="submit" class="btn btn-amber">تفعيل Pro الآن</button>
+            </form>
+            <p style="font-size:0.8rem; color:var(--ink-muted); margin:10px 0 0;">
+              للتجربة الفورية: استخدم الكود <code style="direction:ltr; display:inline-block;">MORAJA-PRO-DEMO</code> (شهري) أو <code style="direction:ltr; display:inline-block;">BAC-2027-PACK</code> (3 أشهر).
+            </p>
+            <div id="redeemStatus" class="status-banner" role="alert"></div>
+          </div>
+
+          <div id="pay-cih" style="display:none;">
+            <p style="margin:0 0 10px; font-size:0.9rem;">
+              حوّل مبلغ الباقة (35 درهم أو 99 درهم) عبر تطبيق <strong>CIH Mobile</strong> إلى الحساب التجريبي التالي:
+            </p>
+            <div class="code-box">
+              <span>230 810 0000000000000000 45</span>
+              <button type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="230810000000000000000045">نسخ RIB</button>
+            </div>
+            <p style="font-size:0.82rem; color:var(--ink-muted); margin:10px 0 0;">
+              ملاحظة: أضف رقمك في وصف التحويل وأرسل صورة الوصل عبر واتساب لتستلم كود التفعيل فوراً. (حساب توضيحي للنسخة الأولية — بدّله بـ RIB الخاص بك عند الإطلاق).
+            </p>
+          </div>
+
+          <div id="pay-cashplus" style="display:none;">
+            <ol style="margin:0; padding-right:20px; font-size:0.9rem; color:var(--ink-secondary); line-height:1.9;">
+              <li>توجّه لأقرب وكالة <strong>Cash Plus</strong> أو <strong>Wafacash</strong>.</li>
+              <li>اطلب إرسال 35 درهم (شهر) أو 99 درهم (3 أشهر) للرقم المخصص للتطبيق.</li>
+              <li>أرسل رقم العملية (Code) عبر واتساب وستحصل على كود التفعيل خلال دقائق.</li>
+            </ol>
+          </div>
+
+          <div id="pay-play" style="display:none;">
+            <p style="margin:0; font-size:0.9rem; color:var(--ink-secondary);">
+              عند نشر نسخة Android على متجر <strong>Google Play</strong>، يمكن للطالب الاشتراك مباشرة عبر رصيد اتصالات المغرب / إنوي / أورنج أو بطاقة بنكية داخل التطبيق بدون الحاجة لتحويل يدوي.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-nav" aria-label="التنقل على الهاتف">
+    <button class="active" data-view="home">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+      <span>تلخيص</span>
+    </button>
+    <button data-view="lessons">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+      <span>دروسي</span>
+    </button>
+    <button data-view="planner">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>المؤقت</span>
+    </button>
+    <button data-view="pricing">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15 8.5 22 9.3 17 14 18.2 21 12 17.5 5.8 21 7 14 2 9.3 9 8.5 12 2"/></svg>
+      <span>Pro</span>
+    </button>
+  </nav>
+
+  <!-- Upgrade Modal -->
+  <div id="upgradeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="upgradeModalTitle">
+    <div class="modal-sheet">
+      <h3 id="upgradeModalTitle" style="margin:0 0 8px;">افتح ميزة Pro الكاملة</h3>
+      <p id="upgradeModalDesc" style="margin:0 0 16px; color:var(--ink-secondary); font-size:0.92rem;">
+        لقد وصلت إلى الحد اليومي للباقة المجانية (ملخصان في اليوم) أو طلبت ميزة حصرية لنسخة Pro مثل تحميل PDF.
+      </p>
+      <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end;">
+        <button id="closeModalBtn" class="btn btn-secondary btn-sm">إغلاق</button>
+        <button id="modalGoPricingBtn" class="btn btn-amber btn-sm">عرض باقات Pro وتفعيل الكود</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
