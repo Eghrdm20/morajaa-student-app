@@ -959,6 +959,16 @@
     });
   });
 
+  function getDeviceId() {
+    const key = 'morajaa_device_id';
+    let id = localStorage.getItem(key);
+    if (!id) {
+      id = (crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      localStorage.setItem(key, id);
+    }
+    return id;
+  }
+
   $('redeemForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const banner = $('redeemStatus');
@@ -967,22 +977,46 @@
       const resp = await fetch('/api/redeem-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code })
+        body: JSON.stringify({ code, deviceId: getDeviceId() })
       });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || 'كود غير صالح');
       state.pro = {
         active: true,
+        code: data.code,
         plan: data.plan,
         labelAr: data.labelAr,
         expiresAt: data.expiresAt
       };
       saveState();
-      showBanner(banner, `مبروك! تم تفعيل "${data.labelAr}" بنجاح. اختفت الإعلانات وفتحت ميزة تصدير PDF والملخصات غير المحدودة.`, 'success');
+      showBanner(
+        banner,
+        data.restored
+          ? `تمت استعادة تفعيل "${data.labelAr}" على جهازك بنجاح.`
+          : `مبروك! تم تفعيل "${data.labelAr}" بنجاح. اختفت الإعلانات وفتحت ميزة تصدير PDF والملخصات غير المحدودة.`,
+        'success'
+      );
     } catch (err) {
       showBanner(banner, err.message, 'error');
     }
   });
+
+  async function verifyProStatus() {
+    if (!state.pro?.active || !state.pro?.code) return;
+    try {
+      const resp = await fetch('/api/pro-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: state.pro.code, deviceId: getDeviceId() })
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.checked && data.active === false) {
+        state.pro = { active: false, code: null, plan: 'free', labelAr: 'مجاني', expiresAt: null };
+        saveState();
+      }
+    } catch {}
+  }
 
   async function refreshAiStatus() {
     const pill = $('aiStatusPill');
@@ -1056,4 +1090,5 @@
   selectPlan('exam_pack', { scroll: false, openPayTab: false });
   refreshAiStatus();
   loadAppConfig();
+  verifyProStatus();
 })();
