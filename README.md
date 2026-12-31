@@ -11,33 +11,29 @@
 - **نموذج الربح (Freemium) والدفع المحلي:**
   - **النسخة المجانية:** درسان (2) في اليوم + إعلانات بسيطة.
   - **Pro شهري (35 درهم/شهر)** أو **عرض الامتحانات (99 درهم/3 أشهر):** ملخصات غير محدودة، بدون إعلانات، وتحميل الملخصات بصيغة **PDF**.
-  - **طرق الدفع في المغرب:** تحويل عبر **CIH Bank**، **Cash Plus / Wafacash**، **Google Play** (عند نشر تطبيق Android)، ونظام **أكواد التفعيل**.
-  - أكواد التجربة المدمجة: `MORAJA-PRO-DEMO` (شهري) · `BAC-2027-PACK` (3 أشهر).
+  - **طرق الدفع في المغرب:** تحويل عبر **CIH Bank**، **Cash Plus / Wafacash**، **Google Play**، ونظام **أكواد تفعيل فردية (للاستعمال مرة واحدة)** مربوطة بـ **Supabase**.
+- **لوحة المدير (`/admin`):** لتوليد أكواد فريدة لكل طالب بعد التحقق من الدفع، إرسالها عبر واتساب بضغطة زر، متابعة المداخيل المؤكدة، إلغاء أي كود، أو فك ارتباط الجهاز.
+
+## إعداد Supabase (الأكواد ذات الاستعمال الواحد)
+1. أنشئ مشروعاً مجانياً على [supabase.com](https://supabase.com).
+2. افتح **SQL Editor** والصق محتوى الملف [`supabase/schema.sql`](supabase/schema.sql) ثم اضغط **Run**.
+3. من **Project Settings ← API** انسخ:
+   - `SUPABASE_URL` (رابط المشروع)
+   - `SUPABASE_SERVICE_ROLE_KEY` (المفتاح السري — يُستخدم على الخادم فقط ولا يُشارك أبداً)
+4. أضف هذه المتغيرات في **Render ← Environment**:
+   - `SUPABASE_URL`
+   - `SUPABASE_SERVICE_ROLE_KEY`
+   - `ADMIN_PASSWORD` (كلمة مرور قوية للوصول إلى `/admin`)
+   - `DISABLE_DEMO_CODES=true` (عند الإطلاق الرسمي لإيقاف الأكواد التجريبية)
 
 ## التشغيل محلياً
 
 ```bash
 npm install
 cp .env.example .env
-# افتح ملف .env وأضف مفتاح GEMINI_API_KEY (اختياري)
+# افتح .env وأضف المتغيرات المطلوبة
 npm start
 ```
 
-ثم افتح المتصفح على: `http://localhost:8080`
-
-> ملاحظة: يعمل التطبيق بالكامل حتى **بدون** مفتاح `GEMINI_API_KEY` باستخدام المحرك الذكي المحلي وقارئ `pdf-parse` و`Tesseract.js`. إضافة مفتاح Gemini تفعّل التلخيص المتقدم بالدارجة وقراءة خط اليد والمعادلات بدقة أعلى.
-
-## النشر على أي استضافة
-متوافق مباشرة مع **Google Cloud Run** و**Render** و**Railway**:
-- أمر التشغيل: `npm start`
-- متغيرات البيئة الاختيارية:
-  - `GEMINI_API_KEY`: مفتاح Gemini API من [Google AI Studio](https://aistudio.google.com/apikey)
-  - `GEMINI_MODEL`: النموذج المستخدم (الافتراضي: `gemini-2.5-flash`)
-  - `PORT`: المنفذ (الافتراضي: `8080`)
-
-## هيكل المشروع
-- `server.js` — خادم Express + نقاط `/api/health` و`/api/extract-pdf` و`/api/ocr-image` و`/api/summarize` و`/api/redeem-code`
-- `public/index.html` — واجهة عربية RTL متجاوبة للهاتف والحاسوب
-- `public/styles.css` — نظام تصميم دافئ ومهيأ لطباعة PDF
-- `public/app.js` — منطق الواجهة (الدروس، البطاقات، QCM، Pomodoro، الدفع وأكواد التفعيل)
-- `.env.example` — قالب متغيرات البيئة
+- التطبيق: `http://localhost:8080`
+- لوحة المدير: `http://localhost:8080/admin`
