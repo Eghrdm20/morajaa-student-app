@@ -326,10 +326,10 @@
               <li>✓ مؤقت Pomodoro وجدول المراجعة</li>
               <li>• إعلانات بسيطة (AdMob)</li>
             </ul>
-            <button class="btn btn-secondary btn-block" disabled>الباقة الحالية</button>
+            <button id="freePlanBtn" class="btn btn-secondary btn-block" disabled>الباقة الحالية</button>
           </div>
 
-          <div class="price-card featured">
+          <div class="price-card featured" data-plan-card="exam_pack">
             <span class="subject-chip" style="background:var(--amber-soft); color:var(--amber);">الأوفر للبكالوريا والجامعة</span>
             <strong>عرض الامتحانات (3 أشهر)</strong>
             <div class="price-amount">99 <small>درهم / 3 أشهر</small></div>
@@ -339,10 +339,10 @@
               <li>✓ تحميل الملخصات بصيغة PDF</li>
               <li>✓ توليد QCM معمق وشرح بالدارجة</li>
             </ul>
-            <button class="btn btn-primary btn-block" data-select-plan="exam_pack">اختر عرض الامتحانات</button>
+            <button type="button" class="btn btn-primary btn-block" data-select-plan="exam_pack">اختر عرض الامتحانات</button>
           </div>
 
-          <div class="price-card">
+          <div class="price-card" data-plan-card="monthly">
             <strong>Pro شهري</strong>
             <div class="price-amount">35 <small>درهم / شهر</small></div>
             <ul class="feature-list">
@@ -351,11 +351,16 @@
               <li>✓ تصدير PDF للطباعة</li>
               <li>✓ إلغاء في أي وقت</li>
             </ul>
-            <button class="btn btn-secondary btn-block" data-select-plan="monthly">اختر الباقة الشهرية</button>
+            <button type="button" class="btn btn-secondary btn-block" data-select-plan="monthly">اختر الباقة الشهرية</button>
           </div>
         </div>
 
-        <div class="card">
+        <div id="paymentCard" class="card">
+          <div id="selectedPlanBanner" class="selected-plan-bar">
+            <span>الباقة المختارة: <strong id="selectedPlanName">عرض الامتحانات (3 أشهر)</strong></span>
+            <strong id="selectedPlanPrice" class="selected-plan-price">99 درهم</strong>
+          </div>
+
           <div class="segmented" style="margin-bottom:16px;" role="tablist">
             <button type="button" class="active" data-pay="redeem">تفعيل الكود</button>
             <button type="button" data-pay="cih">CIH Bank</button>
@@ -368,10 +373,10 @@
               بعد الدفع عبر CIH أو Cash Plus، أدخل كود التفعيل الذي يصلك لتشغيل Pro فوراً.
             </p>
             <form id="redeemForm" style="display:flex; flex-wrap:wrap; gap:10px;">
-              <input id="redeemInput" class="input" style="max-width:300px; direction:ltr; font-family:var(--font-mono);" placeholder="MORAJA-PRO-DEMO" required />
+              <input id="redeemInput" class="input" style="max-width:300px; direction:ltr; font-family:var(--font-mono);" placeholder="أدخل كود التفعيل هنا" required />
               <button type="submit" class="btn btn-amber">تفعيل Pro الآن</button>
             </form>
-            <p style="font-size:0.8rem; color:var(--ink-muted); margin:10px 0 0;">
+            <p id="demoCodesHint" style="font-size:0.8rem; color:var(--ink-muted); margin:10px 0 0;">
               للتجربة الفورية: استخدم الكود <code style="direction:ltr; display:inline-block;">MORAJA-PRO-DEMO</code> (شهري) أو <code style="direction:ltr; display:inline-block;">BAC-2027-PACK</code> (3 أشهر).
             </p>
             <div id="redeemStatus" class="status-banner" role="alert"></div>
@@ -379,7 +384,7 @@
 
           <div id="pay-cih" style="display:none;">
             <p id="cihIntro" style="margin:0 0 10px; font-size:0.9rem;">
-              حوّل مبلغ الباقة (35 درهم أو 99 درهم) عبر تطبيق <strong>CIH Mobile</strong> إلى الحساب التالي:
+              حوّل مبلغ <strong id="cihAmountText">99 درهم</strong> (عرض الامتحانات) عبر تطبيق <strong>CIH Mobile</strong> إلى الحساب التالي:
             </p>
             <div class="code-box" style="flex-wrap:wrap;">
               <span id="cihRibDisplay" style="word-break:break-all;">230 810 0000000000000000 45</span>
@@ -397,7 +402,7 @@
           <div id="pay-cashplus" style="display:none;">
             <ol style="margin:0; padding-right:20px; font-size:0.9rem; color:var(--ink-secondary); line-height:1.9;">
               <li>توجّه لأقرب وكالة <strong>Cash Plus</strong> أو <strong>Wafacash</strong>.</li>
-              <li>اطلب إرسال 35 درهم (شهر) أو 99 درهم (3 أشهر) إلى الرقم المخصص للتطبيق.</li>
+              <li>اطلب إرسال <strong id="cashPlusAmountText">99 درهم</strong> (عرض الامتحانات) إلى الرقم المخصص للتطبيق.</li>
               <li>أرسل رمز العملية (Code) عبر واتساب وستحصل على كود التفعيل خلال دقائق.</li>
             </ol>
             <div id="cashPlusBox" class="code-box" style="display:none; margin-top:12px; flex-wrap:wrap;">
