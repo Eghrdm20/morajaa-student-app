@@ -42,17 +42,44 @@ const upload = multer({
   limits: { fileSize: 12 * 1024 * 1024 }
 });
 
-// Server-side activation codes (replace with Firestore / database in production)
-const ACTIVATION_CODES = new Map([
-  ['MORAJA-PRO-DEMO', { plan: 'monthly', labelAr: 'باقة Pro الشهرية (تجريبية)', days: 30, priceMad: 35 }],
-  ['BAC-2027-PACK', { plan: 'exam_pack', labelAr: 'عرض الامتحانات (3 أشهر)', days: 90, priceMad: 99 }],
-  ['CIH-DEMO-99', { plan: 'exam_pack', labelAr: 'تفعيل عبر CIH Bank (تجريبي)', days: 90, priceMad: 99 }],
-  ['CASHPLUS-35', { plan: 'monthly', labelAr: 'تفعيل عبر Cash Plus (تجريبي)', days: 30, priceMad: 35 }]
-]);
+// Server-side activation codes (supports env-configured codes from Render/Cloud Run)
+const ACTIVATION_CODES = new Map();
+if (process.env.DISABLE_DEMO_CODES !== 'true') {
+  ACTIVATION_CODES.set('MORAJA-PRO-DEMO', { plan: 'monthly', labelAr: 'باقة Pro الشهرية (تجريبية)', days: 30, priceMad: 35 });
+  ACTIVATION_CODES.set('BAC-2027-PACK', { plan: 'exam_pack', labelAr: 'عرض الامتحانات (3 أشهر)', days: 90, priceMad: 99 });
+  ACTIVATION_CODES.set('CIH-DEMO-99', { plan: 'exam_pack', labelAr: 'تفعيل عبر CIH Bank (تجريبي)', days: 90, priceMad: 99 });
+  ACTIVATION_CODES.set('CASHPLUS-35', { plan: 'monthly', labelAr: 'تفعيل عبر Cash Plus (تجريبي)', days: 30, priceMad: 35 });
+}
+
+for (const code of String(process.env.PRO_MONTHLY_CODES || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)) {
+  ACTIVATION_CODES.set(code, { plan: 'monthly', labelAr: 'باقة Pro الشهرية', days: 30, priceMad: 35 });
+}
+for (const code of String(process.env.PRO_EXAM_CODES || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean)) {
+  ACTIVATION_CODES.set(code, { plan: 'exam_pack', labelAr: 'عرض الامتحانات (3 أشهر)', days: 90, priceMad: 99 });
+}
 
 const DEFAULT_DAILY_FREE_LIMIT = 2;
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const GEMINI_FALLBACK_MODEL = 'gemini-2.0-flash';
+
+// Public app & local payment configuration (set in Render Environment Variables to keep personal details off GitHub)
+app.get('/api/config', (_req, res) => {
+  const cihRib = String(process.env.CIH_RIB || '').trim();
+  const cihHolder = String(process.env.CIH_HOLDER_NAME || '').trim();
+  const cashPlusPhone = String(process.env.CASHPLUS_PHONE || '').trim();
+  const whatsappPhone = String(process.env.WHATSAPP_NUMBER || '').trim();
+  res.json({
+    dailyFreeLimit: DEFAULT_DAILY_FREE_LIMIT,
+    demoCodesEnabled: process.env.DISABLE_DEMO_CODES !== 'true',
+    payment: {
+      cihRib,
+      cihHolder,
+      cashPlusPhone,
+      whatsappPhone,
+      configured: Boolean(cihRib || cashPlusPhone || whatsappPhone)
+    }
+  });
+});
 
 async function callGeminiGenerate({ contents, generationConfig }) {
   const apiKey = process.env.GEMINI_API_KEY;
