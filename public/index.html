@@ -378,24 +378,35 @@
           </div>
 
           <div id="pay-cih" style="display:none;">
-            <p style="margin:0 0 10px; font-size:0.9rem;">
-              حوّل مبلغ الباقة (35 درهم أو 99 درهم) عبر تطبيق <strong>CIH Mobile</strong> إلى الحساب التجريبي التالي:
+            <p id="cihIntro" style="margin:0 0 10px; font-size:0.9rem;">
+              حوّل مبلغ الباقة (35 درهم أو 99 درهم) عبر تطبيق <strong>CIH Mobile</strong> إلى الحساب التالي:
             </p>
-            <div class="code-box">
-              <span>230 810 0000000000000000 45</span>
-              <button type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="230810000000000000000045">نسخ RIB</button>
+            <div class="code-box" style="flex-wrap:wrap;">
+              <span id="cihRibDisplay" style="word-break:break-all;">230 810 0000000000000000 45</span>
+              <button id="cihCopyBtn" type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="230810000000000000000045">نسخ RIB</button>
             </div>
-            <p style="font-size:0.82rem; color:var(--ink-muted); margin:10px 0 0;">
-              ملاحظة: أضف رقمك في وصف التحويل وأرسل صورة الوصل عبر واتساب لتستلم كود التفعيل فوراً. (حساب توضيحي للنسخة الأولية — بدّله بـ RIB الخاص بك عند الإطلاق).
+            <p id="cihHolderDisplay" style="display:none; font-size:0.86rem; font-weight:600; margin:8px 0 0;"></p>
+            <div id="cihWhatsappWrap" style="display:none; margin-top:12px;">
+              <a id="cihWhatsappLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">إرسال وصل التحويل عبر واتساب</a>
+            </div>
+            <p id="cihNote" style="font-size:0.82rem; color:var(--ink-muted); margin:10px 0 0;">
+              ملاحظة: أضف رقمك في وصف التحويل وأرسل صورة الوصل عبر واتساب لتستلم كود التفعيل فوراً. (حساب توضيحي حالياً — أضف <code dir="ltr">CIH_RIB</code> و<code dir="ltr">WHATSAPP_NUMBER</code> في إعدادات Render).
             </p>
           </div>
 
           <div id="pay-cashplus" style="display:none;">
             <ol style="margin:0; padding-right:20px; font-size:0.9rem; color:var(--ink-secondary); line-height:1.9;">
               <li>توجّه لأقرب وكالة <strong>Cash Plus</strong> أو <strong>Wafacash</strong>.</li>
-              <li>اطلب إرسال 35 درهم (شهر) أو 99 درهم (3 أشهر) للرقم المخصص للتطبيق.</li>
-              <li>أرسل رقم العملية (Code) عبر واتساب وستحصل على كود التفعيل خلال دقائق.</li>
+              <li>اطلب إرسال 35 درهم (شهر) أو 99 درهم (3 أشهر) إلى الرقم المخصص للتطبيق.</li>
+              <li>أرسل رمز العملية (Code) عبر واتساب وستحصل على كود التفعيل خلال دقائق.</li>
             </ol>
+            <div id="cashPlusBox" class="code-box" style="display:none; margin-top:12px; flex-wrap:wrap;">
+              <span id="cashPlusPhoneDisplay"></span>
+              <button id="cashPlusCopyBtn" type="button" class="btn btn-secondary btn-sm copy-btn" data-copy="">نسخ الرقم</button>
+            </div>
+            <div id="cashPlusWhatsappWrap" style="display:none; margin-top:12px;">
+              <a id="cashPlusWhatsappLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">إرسال رمز العملية عبر واتساب</a>
+            </div>
           </div>
 
           <div id="pay-play" style="display:none;">
