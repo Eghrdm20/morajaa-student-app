@@ -938,10 +938,61 @@
     }
   }
 
+  function normalizeWhatsappDigits(raw) {
+    let digits = String(raw || '').replace(/[^\d]/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('0') && digits.length === 10) digits = `212${digits.slice(1)}`;
+    return digits;
+  }
+
+  function formatRib(raw) {
+    const digits = String(raw || '').replace(/\s+/g, '');
+    if (/^\d{24}$/.test(digits)) {
+      return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 22)} ${digits.slice(22, 24)}`;
+    }
+    return raw;
+  }
+
+  async function loadAppConfig() {
+    try {
+      const resp = await fetch('/api/config');
+      if (!resp.ok) return;
+      const cfg = await resp.json();
+      const pay = cfg.payment || {};
+      const waDigits = normalizeWhatsappDigits(pay.whatsappPhone || pay.cashPlusPhone);
+
+      if (pay.cihRib) {
+        const cleanRib = pay.cihRib.replace(/\s+/g, '');
+        $('cihRibDisplay').textContent = formatRib(pay.cihRib);
+        $('cihCopyBtn').dataset.copy = cleanRib;
+        $('cihNote').textContent = 'أضف رقم هاتفك في وصف التحويل وأرسل صورة الوصل عبر واتساب لتستلم كود التفعيل فوراً.';
+      }
+      if (pay.cihHolder) {
+        const holder = $('cihHolderDisplay');
+        holder.textContent = `اسم صاحب الحساب: ${pay.cihHolder}`;
+        holder.style.display = 'block';
+      }
+      if (pay.cashPlusPhone) {
+        $('cashPlusPhoneDisplay').textContent = pay.cashPlusPhone;
+        $('cashPlusCopyBtn').dataset.copy = pay.cashPlusPhone.replace(/\s+/g, '');
+        $('cashPlusBox').style.display = 'flex';
+      }
+      if (waDigits) {
+        const msgCih = encodeURIComponent('السلام عليكم، قمت بتحويل CIH Bank لتفعيل باقة Pro في تطبيق مُراجِع. ها هي صورة الوصل:');
+        const msgCp = encodeURIComponent('السلام عليكم، أرسلت المبلغ عبر Cash Plus لتفعيل باقة Pro في تطبيق مُراجِع. ها هو رمز العملية:');
+        $('cihWhatsappLink').href = `https://wa.me/${waDigits}?text=${msgCih}`;
+        $('cihWhatsappWrap').style.display = 'block';
+        $('cashPlusWhatsappLink').href = `https://wa.me/${waDigits}?text=${msgCp}`;
+        $('cashPlusWhatsappWrap').style.display = 'block';
+      }
+    } catch {}
+  }
+
   // Initial render
   updateChrome();
   renderLessons();
   renderTasks();
   updateTimerUI();
   refreshAiStatus();
+  loadAppConfig();
 })();
