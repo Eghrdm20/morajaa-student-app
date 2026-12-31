@@ -265,9 +265,14 @@
     state.usage = { date: todayKey(), count: 0 };
   }
 
-  function saveState() {
+  let syncTimer = null;
+  let authSession = null;
+  function saveState({ skipSync = false } = {}) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     updateChrome();
+    if (!skipSync && authSession?.accessToken) {
+      scheduleCloudSync();
+    }
   }
 
   // Current study UI state
@@ -974,9 +979,11 @@
     const banner = $('redeemStatus');
     const code = $('redeemInput').value.trim();
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (authSession?.accessToken) headers.Authorization = `Bearer ${authSession.accessToken}`;
       const resp = await fetch('/api/redeem-code', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ code, deviceId: getDeviceId() })
       });
       const data = await resp.json();
@@ -1082,8 +1089,233 @@
     } catch {}
   }
 
+  // ======================== STUDENT AUTH & CLOUD SYNC ========================
+  const AUTH_STORAGE_KEY = 'morajaa_auth_session';
+  let authMode = 'login';
+
+  try {
+    const savedAuth = JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || 'null');
+    if (savedAuth?.accessToken) authSession = savedAuth;
+  } catch {}
+
+  function setSyncLabel(text, color = 'var(--ink-muted)') {
+    const dot = $('syncDot');
+    if (dot) { dot.textContent = text; dot.style.color = color; }
+    const st = $('authSyncState');
+    if (st) { st.textContent = text; st.style.color = color; }
+  }
+
+  function updateAccountUI() {
+    const signedIn = Boolean(authSession?.accessToken && authSession?.email);
+    const mobileBtn = $('mobileAccountBtn');
+    if (mobileBtn) mobileBtn.textContent = signedIn ? 'متزامن ✓' : 'حسابي';
+    const sideLabel = $('sidebarAccountLabel');
+    if (sideLabel) sideLabel.textContent = signedIn ? authSession.email.split('@')[0] : 'حسابي والمزامنة';
+    if (!signedIn) setSyncLabel('محلي', 'var(--ink-muted)');
+
+    $('authLoggedOutView').style.display = signedIn ? 'none' : 'block';
+    $('authLoggedInView').style.display = signedIn ? 'block' : 'none';
+    if (signedIn) $('authUserEmail').textContent = authSession.email;
+  }
+
+  function persistSession(session, email) {
+    authSession = {
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken || authSession?.refreshToken || '',
+      email: email || authSession?.email || ''
+    };
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(authSession));
+    updateAccountUI();
+  }
+
+  function clearSession() {
+    authSession = null;
+    clearTimeout(syncTimer);
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    updateAccountUI();
+  }
+
+  async function authFetch(url, options = {}, retry = true) {
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    if (authSession?.accessToken) headers.Authorization = `Bearer ${authSession.accessToken}`;
+    const resp = await fetch(url, { ...options, headers });
+    if (resp.status === 401 && retry && authSession?.refreshToken) {
+      const ref = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: authSession.refreshToken })
+      });
+      if (ref.ok) {
+        const rd = await ref.json();
+        persistSession(rd.session, rd.user?.email || authSession.email);
+        return authFetch(url, options, false);
+      }
+      clearSession();
+    }
+    return resp;
+  }
+
+  function mergeArraysById(localArr, cloudArr) {
+    const map = new Map();
+    for (const item of (cloudArr || [])) if (item?.id) map.set(item.id, item);
+    for (const item of (localArr || [])) if (item?.id && !map.has(item.id)) map.set(item.id, item);
+    return Array.from(map.values());
+  }
+
+  async function pushCloudSync({ silent = true } = {}) {
+    if (!authSession?.accessToken) return;
+    setSyncLabel('جارٍ الحفظ...', 'var(--amber)');
+    try {
+      const resp = await authFetch('/api/sync', {
+        method: 'PUT',
+        body: JSON.stringify({
+          lessons: state.lessons,
+          tasks: state.tasks,
+          masteredCards: state.masteredCards,
+          pomodorosToday: state.pomodorosToday,
+          usage: state.usage,
+          proCode: state.pro?.active ? (state.pro.code || null) : null
+        })
+      });
+      if (!resp.ok) throw new Error('تعذر حفظ النسخة السحابية');
+      setSyncLabel('متزامن سحابياً ✓', 'var(--success)');
+      if (!silent) showBanner($('authInStatus'), 'تمت مزامنة جميع دروسك وبطاقاتك مع السحابة بنجاح ✓', 'success');
+    } catch (err) {
+      setSyncLabel('تعذر التزامن', 'var(--danger)');
+      if (!silent) showBanner($('authInStatus'), err.message, 'error');
+    }
+  }
+
+  function scheduleCloudSync() {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => pushCloudSync({ silent: true }), 1200);
+  }
+
+  async function pullAndMergeCloudSync() {
+    if (!authSession?.accessToken) return;
+    setSyncLabel('جارٍ المزامنة...', 'var(--amber)');
+    try {
+      const resp = await authFetch('/api/sync', { method: 'GET' });
+      if (!resp.ok) throw new Error('تعذر تحميل الدروس السحابية');
+      const data = await resp.json();
+
+      if (data.exists) {
+        const mergedLessons = mergeArraysById(state.lessons, data.lessons);
+        // Keep most recent custom lessons first, samples last
+        mergedLessons.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+        state.lessons = mergedLessons;
+        state.tasks = mergeArraysById(state.tasks, data.tasks);
+        state.masteredCards = Array.from(new Set([...(data.masteredCards || []), ...(state.masteredCards || [])]));
+        state.pomodorosToday = Math.max(Number(state.pomodorosToday) || 0, Number(data.pomodorosToday) || 0);
+        if (data.usage?.date === todayKey()) {
+          state.usage = { date: todayKey(), count: Math.max(Number(state.usage.count) || 0, Number(data.usage.count) || 0) };
+        }
+      }
+      if (data.pro?.active) {
+        state.pro = data.pro;
+      }
+
+      saveState({ skipSync: true });
+      renderLessons();
+      renderTasks();
+      await pushCloudSync({ silent: true });
+    } catch {
+      setSyncLabel('وضع محلي', 'var(--ink-muted)');
+    }
+  }
+
+  // Handle Google OAuth redirect hash (#access_token=...&refresh_token=...)
+  async function handleOAuthRedirectHash() {
+    const hash = window.location.hash || '';
+    if (!hash.includes('access_token=')) return;
+    const params = new URLSearchParams(hash.replace(/^#/, ''));
+    const accessToken = params.get('access_token');
+    const refreshToken = params.get('refresh_token') || '';
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (!accessToken) return;
+    try {
+      const meResp = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${accessToken}` } });
+      if (!meResp.ok) return;
+      const me = await meResp.json();
+      persistSession({ accessToken, refreshToken }, me.user?.email || '');
+      await pullAndMergeCloudSync();
+    } catch {}
+  }
+
+  function openAccountModal() {
+    updateAccountUI();
+    $('authStatus').className = 'status-banner';
+    $('authInStatus').className = 'status-banner';
+    $('accountModal').classList.add('open');
+  }
+
+  $('mobileAccountBtn')?.addEventListener('click', openAccountModal);
+  $('sidebarAccountBtn')?.addEventListener('click', openAccountModal);
+  $('closeAccountModalBtn')?.addEventListener('click', () => $('accountModal').classList.remove('open'));
+  $('accountModal')?.addEventListener('click', (e) => {
+    if (e.target === $('accountModal')) $('accountModal').classList.remove('open');
+  });
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    $('authTabLogin').classList.toggle('active', mode === 'login');
+    $('authTabSignup').classList.toggle('active', mode === 'signup');
+    $('authSubmitBtn').textContent = mode === 'login' ? 'تسجيل الدخول' : 'إنشاء حساب مجاني';
+    $('authPassword').setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
+    $('authStatus').className = 'status-banner';
+  }
+  $('authTabLogin')?.addEventListener('click', () => setAuthMode('login'));
+  $('authTabSignup')?.addEventListener('click', () => setAuthMode('signup'));
+
+  $('authForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const banner = $('authStatus');
+    const btn = $('authSubmitBtn');
+    const email = $('authEmail').value.trim();
+    const password = $('authPassword').value;
+    btn.disabled = true;
+    showBanner(banner, authMode === 'login' ? 'جارٍ تسجيل الدخول...' : 'جارٍ إنشاء حسابك...', 'info');
+    try {
+      const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/signup';
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'تعذر إتمام العملية');
+      persistSession(data.session, data.user?.email || email);
+      $('authForm').reset();
+      banner.className = 'status-banner';
+      await pullAndMergeCloudSync();
+    } catch (err) {
+      showBanner(banner, err.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('googleSignInBtn')?.addEventListener('click', async () => {
+    const banner = $('authStatus');
+    try {
+      const resp = await fetch('/api/auth/google-url');
+      const data = await resp.json();
+      if (!resp.ok || !data.url) throw new Error(data.error || 'Google Sign-In غير مفعّل بعد.');
+      window.location.href = data.url;
+    } catch (err) {
+      showBanner(banner, err.message, 'error');
+    }
+  });
+
+  $('syncNowBtn')?.addEventListener('click', () => pushCloudSync({ silent: false }));
+  $('authLogoutBtn')?.addEventListener('click', () => {
+    clearSession();
+    $('accountModal').classList.remove('open');
+  });
+
   // Initial render
   updateChrome();
+  updateAccountUI();
   renderLessons();
   renderTasks();
   updateTimerUI();
@@ -1091,4 +1323,7 @@
   refreshAiStatus();
   loadAppConfig();
   verifyProStatus();
+  handleOAuthRedirectHash().then(() => {
+    if (authSession?.accessToken) pullAndMergeCloudSync();
+  });
 })();
